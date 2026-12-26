@@ -1,6 +1,6 @@
 import { random } from '../../../shared/world.ts'
 import { FOUNDRY } from '../../map.ts'
-import { circle, fill, label, path, patina, tau, type Paint, type Pen } from './surfaces.ts'
+import { circle, fill, label, path, patina, photo, tau, type Paint, type Pen } from './surfaces.ts'
 
 const paper = '#fff0ce', safety = '#ffbb3d', rust = '#d44923', pond = '#007994'
 const iron = '#243448', shadow = '#17212e', edge = '#9cacae'
@@ -18,6 +18,7 @@ function rivet(c: Pen, x: number, y: number, s = 4) {
 }
 function steel(c: Pen, tint: string, n = 14) {
   fill(c, tint)
+  if (photo(c, 'ribs', tint)) return
   const w = 512 / n
   for (let i = 0; i < n; i++) {
     const x = i * w
@@ -28,6 +29,7 @@ function steel(c: Pen, tint: string, n = 14) {
   }
 }
 function bricks(c: Pen) {
+  if (photo(c, 'brick')) return
   fill(c, '#91574a')
   const r = random(4511)
   for (let i = 0; i < 25; i++) for (let j = -1; j < 9; j++) {
@@ -225,6 +227,7 @@ export function millTiles(defusal: boolean) {
     },
     roof: c => steel(c, '#5c7280', 11),
     deck: c => {
+      if (photo(c, 'tread', '#8b979d')) return
       fill(c, '#7c8d96')
       for (let i = 0; i <= 512; i += 32) for (let j = 0; j <= 512; j += 32) {
         path(c, '#444e5c', i, j, i + 12, j - 9, i + 18, j - 6, i + 6, j + 5)

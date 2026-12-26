@@ -73,6 +73,7 @@ if(durable){
     '/game.js','  Cache-Control: no-cache',
     '/account.css','  Cache-Control: no-cache',
     '/fps/*','  Cache-Control: no-cache',
+    '/fps/haven/*','  ! Cache-Control','  Cache-Control: public, max-age=604800',
     '/','  Cache-Control: no-cache',''
   ].join('\n'))
 }else if(edge){

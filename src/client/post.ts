@@ -116,6 +116,7 @@ const finishShader=`
   uniform vec3 shade;
   uniform vec3 gleam;
   uniform vec3 mood;
+  uniform float film;
   varying vec2 vUv;
   void main(){
     vec3 c=max(texture2D(scene,vUv).rgb,0.);
@@ -130,6 +131,19 @@ const finishShader=`
     c*=mix(shade,gleam,smoothstep(.02,.62,dot(c,vec3(.2126,.7152,.0722))));
     c=.18*pow(max(c,0.)/.18,vec3(mood.y));
     c=max(mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,mood.z),0.);
+    if(film>0.){
+      // A camera's response: a soft toe, a long shoulder and highlights that pale.
+      c*=.74;
+      vec3 f=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
+      float bright=max(f.r,max(f.g,f.b));
+      f=mix(f,vec3(dot(f,vec3(.2126,.7152,.0722))),smoothstep(.78,1.,bright)*.2);
+      vec2 o=vUv-.5;
+      f*=1.-.2*smoothstep(.12,.62,dot(o,o)*1.25);
+      gl_FragColor=sRGBTransferOETF(vec4(clamp(f,0.,1.),1.));
+      float speck=fract(sin(dot(gl_FragCoord.xy+fract(film)*917.,vec2(12.9898,78.233)))*43758.5453)-.5;
+      gl_FragColor.rgb+=speck*.016*(1.-gl_FragColor.g*.6);
+      return;
+    }
     // Haze is blended in linear light now. Restore the depth of the shadows.
     float level0=dot(c,vec3(.2126,.7152,.0722));
     c=max(mix(vec3(level0),c,1.03),0.)*mix(.84,1.,smoothstep(0.,.3,level0));
@@ -215,7 +229,7 @@ const layShader='uniform sampler2D air;varying vec2 vUv;void main(){gl_FragColor
 /** Per-feature control for the arena menu. The race goes by quality alone. */
 export type Effects={samples:number;fxaa:boolean;occlusion:number;bloom:number;fog:number}
 /** Shadow tint, highlight tint and exposure, contrast, saturation. */
-export type Grade={shade:T.Vector3;gleam:T.Vector3;mood:T.Vector3;bloom:number}
+export type Grade={shade:T.Vector3;gleam:T.Vector3;mood:T.Vector3;bloom:number;film?:boolean}
 export const neutral:Grade={shade:new T.Vector3(1,1,1),gleam:new T.Vector3(1,1,1),mood:new T.Vector3(1,1,1),bloom:.16}
 export type Air={sun:T.DirectionalLight;ambient:T.Color;density:number;falloff:number}
 
@@ -247,7 +261,7 @@ export class Post{
     blendSrc:T.OneFactor,blendDst:T.SrcAlphaFactor,blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneFactor})
   private bright=pass(brightShader,{source:input(),texel:input(new T.Vector2()),threshold:input(0)})
   private spread=pass(spreadShader,{source:input(),texel:input(new T.Vector2())},{transparent:true,blending:T.AdditiveBlending})
-  private composite=pass(finishShader,{scene:input(),bloom:input(),strength:input(0),texel:input(new T.Vector2()),shade:input(neutral.shade),gleam:input(neutral.gleam),mood:input(neutral.mood)})
+  private composite=pass(finishShader,{scene:input(),bloom:input(),strength:input(0),texel:input(new T.Vector2()),shade:input(neutral.shade),gleam:input(neutral.gleam),mood:input(neutral.mood),film:input(0)})
   private fxaa=pass(FXAAShader.fragmentShader.replace('_SubpixelBlending = 1.0','_SubpixelBlending = 0.4'),
     {tDiffuse:input(),resolution:input(new T.Vector2())})
   constructor(renderer:T.WebGLRenderer){
@@ -342,7 +356,7 @@ export class Post{
       const from=this.chain[i]
       this.run(this.spread,this.chain[i-1],{source:from.texture,texel:new T.Vector2(.5/from.width,.5/from.height)})
     }
-    this.run(this.composite,this.sharp?this.ldr:null,{scene:this.frame.texture,bloom:this.chain[0]?.texture??null,strength:this.chain.length?this.grade.bloom:0,shade:this.grade.shade,gleam:this.grade.gleam,mood:this.grade.mood,texel:new T.Vector2(1/this.ldr.width,1/this.ldr.height)})
+    this.run(this.composite,this.sharp?this.ldr:null,{scene:this.frame.texture,bloom:this.chain[0]?.texture??null,strength:this.chain.length?this.grade.bloom:0,shade:this.grade.shade,gleam:this.grade.gleam,mood:this.grade.mood,film:this.grade.film?1+performance.now()%1000/1000:0,texel:new T.Vector2(1/this.ldr.width,1/this.ldr.height)})
     if(this.sharp)this.run(this.fxaa,null,{tDiffuse:this.ldr.texture,resolution:new T.Vector2(1/this.ldr.width,1/this.ldr.height)})
   }
 }

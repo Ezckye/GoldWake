@@ -2,16 +2,46 @@ import { Batch, shaded, type V } from './batch.ts'
 import { LEAF } from './surface.ts'
 import { TAU } from '../../shared/world.ts'
 const palmColors=[0x218c61,0x388e42,0x16934e,0x7aba3e,0x51b432,0x6bc844]
+// A crown of feathered fronds: a drooping rib with a comb of narrow leaflets.
+function feathers(b:Batch,o:V,height:number,a:number,r:()=>number){
+  const greens=[0x64883c,0x739a42,0x557a38,0x8aa345,0x5f8743]
+  for(let j=0;j<20;j++){
+    const th=j*2.399+a,cs=Math.cos(th),sn=Math.sin(th),len=height*(.36+r()*.16),rise=.95-j*.075+r()*.12,dry=j>16
+    const rib=(t:number):V=>{
+      const d=len*(t-.12*t*t*rise),y=len*(rise*t*.62-t*t*(.62+.12*rise))
+      return [o[0]+cs*d,o[1]+y,o[2]+sn*d]
+    }
+    b.matter(LEAF)
+    for(let i=0;i<5;i++)b.tube(rib(i/5),rib((i+1)/5),height*.0032*(1.15-i*.18),dry?0x8a6f3c:0x7c8544,4)
+    const count=24,green=dry?0x8f7a44:greens[Math.floor(r()*5)]
+    for(let i=2;i<count;i++)for(const s of [-1,1]){
+      const t=i/count,p=rib(t),q=rib(Math.min(1,t+.05)),w=len*.27*Math.sin(Math.pow(t,.62)*Math.PI*.94+.12)*(.82+r()*.3)
+      const lean=.5+r()*.22,drop=w*(.42+r()*.38),fx=(q[0]-p[0])/(len*.05),fz=(q[2]-p[2])/(len*.05)
+      const tip:V=[p[0]-sn*s*w+fx*w*lean,p[1]-drop,p[2]+cs*s*w+fz*w*lean]
+      const mid:V=[p[0]-sn*s*w*.5+fx*w*(lean*.5+.05),p[1]-drop*.24+w*.03,p[2]+cs*s*w*.5+fz*w*(lean*.5+.05)]
+      const c=shaded(green,.8+r()*.45)
+      b.tri(p,[p[0]+fx*len*.014,p[1],p[2]+fz*len*.014],mid,c).tri(mid,[p[0]+fx*len*.014,p[1],p[2]+fz*len*.014],tip,c)
+    }
+  }
+  b.matter()
+  for(let i=0;i<5;i++)b.rock([o[0]+(r()-.5)*height*.07,o[1]-height*.035,o[2]+(r()-.5)*height*.07],[height*.018,height*.022,height*.018],i%2?0x6b6a35:0x6e4c2a,[0,r()*2,r()],1)
+}
 export function palm(b:Batch,p:V,height:number,r:()=>number,close:boolean){
   const [x,y,z]=p,a=r()*TAU
   const point=(t:number):V=>[x+Math.cos(a)*height*(.33*t*t-.12*t),y+height*t,z+Math.sin(a)*height*(.38*t-.18*t*t)]
-  const n=close?9:4
+  const fine=close&&Batch.fine,n=close?fine?16:9:4
+  if(fine)b.grain=9
   for(let i=0;i<n;i++){
     const w=height*(.034-i*.0016)
     b.tube(point(i/n),point((i+1)/n),w,shaded(0x96552c,.76+r()*.42),7,w*.84)
     if(close)b.tube(point(i/n),point((i+.15)/n),w*1.026,0x613725,7)
   }
+  b.grain=undefined
   const o=point(1),k=(u:number,v:number,w:number):V=>[o[0]+u,o[1]+v,o[2]+w]
+  if(fine){
+    feathers(b,o,height,a,r)
+    return
+  }
   b.matter(LEAF)
   for(let j=0;j<(close?12:8);j++){
     const th=j*2.399+a,cs=Math.cos(th),sn=Math.sin(th),len=height*(.32+r()*.25),up=(j%3)*.19+.15

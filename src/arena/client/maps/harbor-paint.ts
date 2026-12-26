@@ -1,6 +1,6 @@
 import { random } from '../../../shared/world.ts'
 import { BREAKWATER, harborSites } from '../../map.ts'
-import { circle, fill, label, path, patina, tau, type Pen, type Paint } from './surfaces.ts'
+import { circle, fill, label, path, patina, photo, tau, type Pen, type Paint } from './surfaces.ts'
 
 const cream = '#fff1cf', sand = '#edce9e', navy = '#1d4059', jade = '#118991', orange = '#de5934'
 const blue = '#206195', deep = '#15426c', white = '#fff9e7', wood = '#99532d'
@@ -25,7 +25,7 @@ function diamonds(c: Pen, y: number, color: string) {
 function stucco(c: Pen, tint: string, band = blue) {
   fill(c, tint)
   fill(c, '#bf9466', 0, 445, 512, 67)
-  for (let i = 0; i < 7; i++) fill(c, i % 2 ? sand : '#e5c493', i * 82 - 16, 451, 80, 55)
+  if (!photo(c, 'ashlar', '#e6d3bd', [0, 445, 512, 67])) for (let i = 0; i < 7; i++) fill(c, i % 2 ? sand : '#e5c493', i * 82 - 16, 451, 80, 55)
   fill(c, band, 0, 432, 512, 12)
   fill(c, cream, 0, 423, 512, 5)
   diamonds(c, 16, band)
@@ -225,6 +225,7 @@ function emblem(c: Pen, title: string, tint: string) {
   label(c, title, 256, 383, 66, tint, 433)
 }
 function stone(c: Pen) {
+  if (photo(c, 'ashlar')) return
   fill(c, '#cdaa82')
   for (let j = 0; j < 6; j++) for (let i = -1; i < 4; i++) {
     const x = i * 128 + (j % 2 ? 64 : 0), y = j * 86
@@ -302,6 +303,7 @@ export function harborTiles() {
       }
     },
     boards: c => {
+      if (photo(c, 'planks')) return
       fill(c, '#784c39')
       for (let i = 0; i < 9; i++) {
         const y = i * 57
@@ -312,6 +314,7 @@ export function harborTiles() {
       }
     },
     clay: c => {
+      if (photo(c, 'tiles')) return
       fill(c, '#893925')
       for (let j = 0; j < 9; j++) for (let i = 0; i < 11; i++) {
         const x = i * 47, y = j * 57
@@ -332,7 +335,7 @@ export function harborTiles() {
 export function paving(c: Pen, defusal = false) {
   const r = random(5704)
   fill(c, '#b3977b', -18, -24, 36, 48)
-  for (let j = 0; j < 60; j++) {
+  if (!photo(c, 'paving_slab', undefined, [-18, -24, 36, 48], 1)) for (let j = 0; j < 60; j++) {
     const z = j * .8 - 24
     for (let i = -1; i < 30; i++) {
       const x = i * 1.2 - 18 + (j % 2 ? .6 : 0)

@@ -40,6 +40,9 @@ function family(gloss:number,flesh:number,thin:number){
 export class Batch {
   /** Chamfer boxes, round off cylinders and keep smooth normals. */
   static fine=false
+  /** Close-up layer for plain stone and paint, and one for the parts that follow. */
+  static mineral=0
+  grain?:number
   /** Turn chamfers off for scenery too far away to show them. */
   chamfer=true
   private normals:number[]=[]
@@ -51,7 +54,7 @@ export class Batch {
   matter(m?:Matter){this.current=m;return this}
   private surface(tint:Tint,count:number){
     const m=this.current??matterOf(tint)
-    const kind=typeof tint==='number'&&glowing.has(tint)?4:Batch.fine?family(m[2],m[1],m[0]):0
+    const kind=typeof tint==='number'&&glowing.has(tint)?4:Batch.fine?this.grain??(family(m[2],m[1],m[0])||(m[1]||m[0]?0:Batch.mineral)):0
     for(let k=0;k<count;k++)this.matters.push(m[0]*255,m[1]*255,m[2]*255,kind)
   }
   tri(a:V,b:V,c:V,color:Tint){

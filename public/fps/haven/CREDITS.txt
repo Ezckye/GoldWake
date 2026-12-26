@@ -1,0 +1,60 @@
+Scanned materials and models from Poly Haven, https://polyhaven.com
+License: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+Resized, graded and simplified for Goldwake with scripts/haven.
+
+White Plaster Rough 01 by Rob Tuytel
+  https://polyhaven.com/a/white_plaster_rough_01
+Wood Table Worn by Dimitrios Savva, Rico Cilliers
+  https://polyhaven.com/a/wood_table_worn
+Green Metal Rust by Rob Tuytel
+  https://polyhaven.com/a/green_metal_rust
+Hessian 380 by colormass, Rico Cilliers
+  https://polyhaven.com/a/hessian_380
+Concrete Floor 02 by Rob Tuytel
+  https://polyhaven.com/a/concrete_floor_02
+Concrete Floor Worn 001 by Dimitrios Savva, Rico Cilliers
+  https://polyhaven.com/a/concrete_floor_worn_001
+Rock Face 03 by Dario Barresi, Rico Cilliers
+  https://polyhaven.com/a/rock_face_03
+Aerial Grass Rock by Rob Tuytel
+  https://polyhaven.com/a/aerial_grass_rock
+Palm Tree Bark by Dimitrios Savva, Rico Cilliers
+  https://polyhaven.com/a/palm_tree_bark
+Large Red Bricks by Rob Tuytel
+  https://polyhaven.com/a/large_red_bricks
+Sandstone Blocks 08 by Rob Tuytel
+  https://polyhaven.com/a/sandstone_blocks_08
+Raw Plank Wall by Dimitrios Savva
+  https://polyhaven.com/a/raw_plank_wall
+Clay Roof Tiles 02 by Amal Kumar
+  https://polyhaven.com/a/clay_roof_tiles_02
+Rectangular Paving by Dimitrios Savva
+  https://polyhaven.com/a/rectangular_paving
+Corrugated Iron 02 by Jenelle van Heerden, Sergej Majboroda
+  https://polyhaven.com/a/corrugated_iron_02
+Metal Plate by Rob Tuytel
+  https://polyhaven.com/a/metal_plate
+Dutch Ship Large 01 by James Ray Cock, Rico Cilliers, Nicolò Zubbini
+  https://polyhaven.com/a/dutch_ship_large_01
+Wooden Crate 02 by James Ray Cock, Jurita Burger
+  https://polyhaven.com/a/wooden_crate_02
+Cannon 01 by Yann Kervran, James Ray Cock
+  https://polyhaven.com/a/cannon_01
+Lifebuoy by Hank Kaamura
+  https://polyhaven.com/a/lifebuoy
+Street Lamp 02 by Josh Dean
+  https://polyhaven.com/a/street_lamp_02
+Potted Plant 02 by Rico Cilliers
+  https://polyhaven.com/a/potted_plant_02
+Ocean Buoy by Mateusz Sadek
+  https://polyhaven.com/a/ocean_buoy
+Barrel 03 by Serhii Khromov
+  https://polyhaven.com/a/barrel_03
+Barrel_01 by Jorge Camacho
+  https://polyhaven.com/a/Barrel_01
+Exterior Aircon Unit by Monsta3D
+  https://polyhaven.com/a/exterior_aircon_unit
+Concrete Road Barrier by Amal Kumar
+  https://polyhaven.com/a/concrete_road_barrier
+Security Camera 01 by Alexander Otterbeck, Yann Kervran
+  https://polyhaven.com/a/security_camera_01

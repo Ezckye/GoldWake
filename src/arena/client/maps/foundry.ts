@@ -6,6 +6,7 @@ import { cloudy, daylight, faces, floor, illuminate, marching, Panels, sky, tau,
 import { freight, millWall, rooftop, utilities } from './dressing.ts'
 import { foundryScenery } from './scatter.ts'
 import { clock, Kind, renderer, type Mirror } from '../pbr.ts'
+import { Props } from './props.ts'
 import { plume, type Weather } from '../sky.ts'
 import { apron, millTiles } from './mill-paint.ts'
 
@@ -50,11 +51,15 @@ function blower(b: Batch, f: Face, u: number, y: number, diameter: number) {
   b.hoop(f.point(u, y, .113), diameter * .444, .05, iron, [0, f.nx ? Math.PI / 2 : 0, 0], 14)
   b.tube(f.point(u, y, .095), f.point(u, y, .155), diameter * .085, safety, 8)
 }
+let props = new Props()
+const pile = random(3310)
 function cargo(b: Batch, lit: Batch, panels: Panels, a: Block) {
   const { x, z, w, d, h, base = 0, kind, style } = a
   const height = h - base, west = x < 0
   const platform = kind === 'deck', barrier = style === 'barrier', fan = style === 'turbine'
   const train = kind === 'stack' && Math.abs(x) < 5
+  if (barrier && props.fill('block', a, pile, [1, .92, .8])) return
+  if (style === 'freight' && kind === 'crate' && height < 1.3 && props.fill('crate', a, pile, [1, .84, .7])) return
   const tint = platform ? iron : barrier ? zinc : fan ? smoke : train ? 0x9f4b24 : west ? 0x773b30 : 0x194763
   if (kind === 'step') {
     b.box([x, h / 2, z], [w, h, d], iron)
@@ -172,6 +177,12 @@ function building(b: Batch, lit: Batch, panels: Panels, a: Block, index: number)
   const site = Math.abs(x) === 27 && d === 2
   if (!rim) panels.top('roof', a, Math.ceil(w / 5), Math.ceil(d / 5))
   rooftop(b, a, index)
+  if (!rim && h > 4.4 && Math.min(w, d) >= 2.5) for (let i = 0; i < Math.max(w, d) / 2.2; i++) {
+    // Stores and drums on the roofs, back from the edge and out of reach.
+    const along = (pile() - .5) * (Math.max(w, d) - 1.6), side = (pile() < .5 ? -1 : 1) * (Math.min(w, d) / 2 - .55), across = w > d
+    const at: V = [x + (across ? along : side), h, z + (across ? side : along)]
+    props.add(pile() < .55 ? 'drum' : 'fuel', { at, turn: pile() * 6, tint: [0xffffff, 0xcfc8c0, 0xe8d8c8][Math.floor(pile() * 3)] })
+  }
   b.box([x, .113, z], [w + .048, .226, d + .048], ink)
   b.box([x, h - .12, z], [w + .18, .222, d + .18], ink)
   b.box([x, h - .24, z], [w + .08, .071, d + .08], zinc)
@@ -186,6 +197,10 @@ function building(b: Batch, lit: Batch, panels: Panels, a: Block, index: number)
       bar(pos, h / 2, .029, .184, h - .155, .076, iron)
       bar(pos, .851, .055, .21, 1.64, .106, ink)
       for (const y of [.45, .89, 1.33]) bar(pos, y, .076, .22, .24, .09, safety)
+    }
+    if (!site && !booth && h > 4 && width > 3) {
+      props.hang('cooler', f, -width * .36, h - .95, .24)
+      if (width > 6) props.hang('camera', f, width / 2 - .5, h - .75, .3, 1.1)
     }
     if (site && nz) {
       gate(b, lit, f, west)
@@ -403,16 +418,19 @@ function port(scene: T.Scene, lights: Batch) {
 
 // Broken cloud at sunset, lit from low behind the chimneys.
 const dusk: Weather = {
-  horizon: 0xffda92, middle: 0xf59a6a, zenith: 0x415280,
+  horizon: 0xf6d3a0, middle: 0xdb9a76, zenith: 0x46557a,
   sun: new T.Vector3(-67, 44, -112), light: new T.Color(1.5, .74, .36), shade: new T.Color(.3, .27, .42), bounce: new T.Color(.62, .3, .24),
   cover: .6, base: 1300, top: 2700, veil: .75, disc: new T.Color(1.5, 1, .5), glow: 1,
 }
 export function works(scene: T.Scene, defusal: boolean, mirror: Mirror) {
+  // Bare surfaces here are concrete, not plaster.
+  Batch.mineral = 5
   scene.background = new T.Color(0xffba84)
   scene.fog = new T.FogExp2(0xe5b1a1, .0046)
   sky(scene, dusk)
   daylight(scene, [-36, 49, -44], 59, 0xffc48c, 0xfff1eb, 0xa4bfe9)
   floor(scene, FOUNDRY, c => apron(c, defusal), mirror, .53)
+  props = new Props()
   const b = new Batch(), lights = new Batch(), panels = new Panels(() => millTiles(defusal), { cement: Kind.stone, brick: Kind.brick,
     garageA: Kind.brick, glassA: Kind.brick, kiln: Kind.fire }, Kind.metal)
   FOUNDRY.solids.forEach((a, i) => {
@@ -422,5 +440,7 @@ export function works(scene: T.Scene, defusal: boolean, mirror: Mirror) {
   port(scene, lights)
   foundryScenery(scene, FOUNDRY, lights)
   illuminate(scene, fires, 0xff7a2c, 26, 13)
+  props.build(scene)
   scene.add(b.mesh(), panels.mesh(.2), lights.mesh(unlit, false))
+  Batch.mineral = 0
 }

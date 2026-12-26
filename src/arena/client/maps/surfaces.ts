@@ -3,6 +3,7 @@ import { Batch, canvasTexture, type Tint, type V } from '../../../client/art/bat
 import { architecture, bake, ground, Kind, physical, renderer, sheet, type Mirror } from '../pbr.ts'
 import { Sky, type Weather } from '../sky.ts'
 import { load } from '../graphics.ts'
+import { photo as scan, type Pattern } from '../haven.ts'
 import { enrich } from '../../../client/art/surface.ts'
 import type { ArenaMap, Block } from '../../map.ts'
 
@@ -66,7 +67,7 @@ export class Panels {
     const t = 1 - (v + .012) / this.rows, bottom = 1 - (v + .988) / this.rows
     this.xyz.push(...a, ...b, ...d, ...b, ...c, ...d)
     this.uv.push(l, bottom, r, bottom, l, t, r, bottom, r, t, l, t)
-    const kind = this.kinds[v * this.cols + u], layer = kind === Kind.wood ? 1 : kind === Kind.metal ? 2 : 0
+    const kind = this.kinds[v * this.cols + u], layer = kind === Kind.wood ? 1 : kind === Kind.metal ? 2 : Batch.mineral
     for (let i = 0; i < 6; i++) this.kind.push(layer)
   }
   top(tile: string, block: Block, nx = 1, nz = 1) {
@@ -144,6 +145,16 @@ export function label(c: Pen, value: string, x: number, y: number, size: number,
   c.textBaseline = 'middle'
   c.fillText(value, x, y, width)
 }
+/** Lay a scanned pattern over a tile, which spans three meters. Returns false when scans are unavailable. */
+export function photo(c: Pen, name: Pattern, tint?: string, box: [number, number, number, number] = [0, 0, 512, 512], unit = 512 / 3) {
+  if (!physical) return false
+  // The relief pass keeps the hue, which tells bricks and paint from bare metal.
+  if (sculpting && tint) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(tint!.slice(i, i + 2), 16)), top = Math.max(r, g, b)
+    tint = `rgb(${r / top * 255},${g / top * 255},${b / top * 255})`
+  } else if (sculpting && name === 'brick') tint = '#ffb08c'
+  return scan(c, name, sculpting, unit, box, tint)
+}
 export function patina(c: Pen, rng: () => number, count = 850) {
   for (let i = 0; i < count; i++) {
     const x = rng() * 512, y = rng() * 512
@@ -198,7 +209,7 @@ export function floor(scene: T.Scene, map: ArenaMap, paint: Paint, mirror: Mirro
   let material: T.Material
   if (physical) {
     const [canvas, heights] = sculpt(w, h, draw, draw)
-    material = ground(bake({ canvas, relief: heights, cols: 1, rows: 1, kinds: [Kind.stone], span: [width, length], puddles }), mirror)
+    material = ground(bake({ canvas, relief: heights, cols: 1, rows: 1, kinds: [Kind.stone], span: [width, length], puddles }), mirror, map.id === 'foundry' ? 5 : 6)
   } else material = relief(canvasTexture(w, h, draw), .022, .07)
   const m = new T.Mesh(new T.PlaneGeometry(width, length), material)
   m.rotation.x = -Math.PI / 2

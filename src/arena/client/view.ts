@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { Batch, cached, unlit } from '../../client/art/batch.ts'
+import { Batch, cached, canvasTexture, unlit } from '../../client/art/batch.ts'
 import { WEAPONS, canScope, clip, isGun, lerp, type ArenaMode, type Item, type MapId } from '../catalog.ts'
 import { arenaMap, blocked, BREAKWATER, distance, ground, type ArenaMap, type Vec } from '../map.ts'
 import { eyes, type Body, type Pose, type Shot } from '../sim.ts'
@@ -17,6 +17,7 @@ import { Raider } from './raider.ts'
 import { inspectInsets, inspectionPose } from './inspection.ts'
 import { skinById } from '../skins.ts'
 import type { ReplayFrame } from './replay.ts'
+import { Fx, Look } from './fx.ts'
 import { Smoke } from './smoke.ts'
 import type { Sky } from './sky.ts'
 import { foundryYard, yard } from './world.ts'
@@ -25,8 +26,8 @@ const vec = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
 // Breakwater is a clear noon with blue shade. Foundry sets teal shadow against
 // its orange sky, so steel, smoke and players separate from the brick.
 const grades: Record<MapId, Grade> = {
-  breakwater: { shade: vec(.84, .97, 1.17), gleam: vec(1.06, 1.005, .92), mood: vec(.98, 1.16, 1.08), bloom: .17 },
-  foundry: { shade: vec(.66, .93, 1.32), gleam: vec(1.05, 1, .9), mood: vec(1.06, 1.17, 1.03), bloom: .27 },
+  breakwater: { shade: vec(.93, .99, 1.08), gleam: vec(1.02, 1, .97), mood: vec(1.1, 1.08, .93), bloom: .11, film: true },
+  foundry: { shade: vec(.84, .97, 1.15), gleam: vec(1.03, 1, .95), mood: vec(1.1, 1.1, .94), bloom: .15, film: true },
 }
 type Particle = { obj: T.Object3D; from: number; duration: number; scale: number; move?: Vec; fall?: number; grow?: number; fade?: T.MeshBasicMaterial }
 export type VisibleMate = { id: number; left: number; top: number }
@@ -49,25 +50,35 @@ function puff() {
 function spark(color: number) {
   return cached('spark' + color, () => new Batch().gem([0, 0, 0], [1, 1, 1], color).mesh(unlit, false))
 }
-function muzzle(style?: Flair) {
-  return cached('fps-flash' + (style ? style.edge + ':' + style.core : ''), () => {
-    const b = new Batch()
-    for (let j = 0; j < 7; j++) {
-      const a = j / 7 * 2 * Math.PI
-      b.gem([0, 0, -.05], [.021, .175, .042], style?.edge ?? 0xffb329, [-.61, 0, a])
+const scar = new T.PlaneGeometry(1, 1)
+let pit: T.MeshBasicMaterial | undefined
+/** A bullet hole: a dark pit in a ring of fresh, chipped material. */
+function hole() {
+  if (pit) return pit
+  const map = canvasTexture(128, 128, c => {
+    c.clearRect(0, 0, 128, 128)
+    for (let i = 0; i < 90; i++) {
+      const a = i * 2.4, far = 14 + Math.random() * 34
+      c.fillStyle = i % 3 ? `rgba(190,178,160,${.32 * (1 - far / 60)})` : `rgba(40,34,30,${.5 * (1 - far / 60)})`
+      c.beginPath()
+      c.arc(64 + Math.cos(a) * far, 64 + Math.sin(a) * far, 3 + Math.random() * 7, 0, 7)
+      c.fill()
     }
-    b.gem([0, 0, -.126], [.084, .084, .26], style?.core ?? 0xffed99)
-    // Rare finishes throw a second crown of long, thin rays.
-    if (style) for (let j = 0; j < 5; j++) b.gem([0, 0, -.09], [.009, .27, .02], style.core, [-.35, 0, (j + .5) / 5 * 2 * Math.PI])
-    return b.mesh(unlit, false)
+    const g = c.createRadialGradient(64, 64, 3, 64, 64, 22)
+    g.addColorStop(0, 'rgba(8,7,6,1)')
+    g.addColorStop(.55, 'rgba(18,15,13,.95)')
+    g.addColorStop(1, 'rgba(30,26,22,0)')
+    c.fillStyle = g
+    c.fillRect(0, 0, 128, 128)
   })
+  return pit = new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
 }
 // Glowing shells that spread and fade: rings, haze and the knife's wake.
 function halo(color: number, strength: number) {
   return new T.MeshBasicMaterial({ color: new T.Color(color).multiplyScalar(strength), transparent: true,
     blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, fog: false })
 }
-const wave = new T.RingGeometry(.86, 1, 48)
+const wave = new T.RingGeometry(.965, 1, 64)
 // The blade's wake is brightest at its outer leading edge and tapers to nothing.
 const arc = new T.RingGeometry(.17, .31, 36, 3, 0, 1.75)
 {
@@ -92,10 +103,11 @@ export class View {
   private arm?: ReturnType<typeof firstPerson>
   private kit?: string
   private safeArea?: ReturnType<typeof inspectInsets>
-  private flash = muzzle()
+  private flash = new T.Object3D()
   private style?: Flair
   private wake = new T.Mesh(arc, Object.assign(halo(0xffffff, 1), { vertexColors: true }))
   private flashAt = -1000
+  private flashShown = -1000
   // Always in the scene at zero, so the first shot never compiles a shader.
   private blast = new T.PointLight(0xffa54a, 0, 11, 1.6)
   private armBlast = new T.PointLight(0xffb866, 0, 3, 1.4)
@@ -108,6 +120,8 @@ export class View {
   private foot = 0
   private old?: Vec
   private particles: Particle[] = []
+  private fx = new Fx()
+  private armFx = new Fx()
   private targets: T.Group
   private reflection = new Reflection()
   private smoke?: Smoke
@@ -150,9 +164,10 @@ export class View {
     this.post.air = world.air
     this.targets.visible = false
     lightArms(this.armScene)
-    this.armScene.add(this.flash, this.armBlast, this.wake)
+    this.armScene.add(this.armBlast, this.wake, this.armFx.mesh)
     this.wake.visible = false
-    this.scene.add(this.blast)
+    this.scene.add(this.blast, this.fx.mesh)
+    this.fx.mesh.layers.enable(REFLECTED)
     this.blast.layers.enable(REFLECTED)
     this.dress()
     // Only the stationary architecture casts into this shadow map. Render
@@ -173,7 +188,7 @@ export class View {
       world = this.build(map, mode === 'defusal')
     }
     this.scene = world.scene
-    this.scene.add(this.blast)
+    this.scene.add(this.blast, this.fx.mesh)
     this.targets = world.targets
     this.post.air = world.air
     this.dress()
@@ -203,6 +218,8 @@ export class View {
   // Held weapons reflect the map around the player.
   private dress() {
     this.post.grade = this.graphics.grade ? grades[this.map.id] : neutral
+    const day = new T.Color(this.map === BREAKWATER ? 0xf4f1ea : 0xc79f86)
+    this.fx.daylight = this.armFx.daylight = day
     this.armScene.environment = this.scene.environment
     this.armScene.environmentIntensity = 1.1
   }
@@ -275,6 +292,8 @@ export class View {
       part.fade?.dispose()
     }
     this.particles = []
+    this.fx.clear()
+    this.armFx.clear()
   }
   cycle() { this.watching++ }
   private effect(obj: T.Object3D, pos: Vec, scale: number, duration: number, move?: Vec) {
@@ -308,19 +327,51 @@ export class View {
       this.particles.at(-1)!.fall = style.molten ? 13 : 7
     }
   }
+  /** One shot's flame: a burst at the muzzle, a jet ahead of it, sparks and a curl of smoke. */
+  private burn(fx: Fx, at: T.Vector3, ahead: T.Vector3, power: number, style?: Flair, held = false) {
+    const tint = style ? new T.Color(style.edge).lerp(new T.Color(0xffffff), .35).multiplyScalar(1.5) : undefined
+    const near = held ? 1 : 1.6
+    fx.add({ look: Look.flash, at, size: .15 * power * near, life: 52, grow: .5, color: tint })
+    for (let j = 1; j <= 3; j++) fx.add({ look: Look.flash, at: at.clone().addScaledVector(ahead, .055 * j * power * near), size: (.1 - j * .02) * power * near, life: 44 - j * 5, grow: .7, color: tint })
+    for (let j = 0; j < 7; j++) fx.add({ look: Look.streak, at, size: .0016 * near, life: 90 + Math.random() * 110, drag: 5, fall: 3,
+      color: new T.Color(style?.core ?? 0xffb35c).multiplyScalar(4),
+      velocity: ahead.clone().multiplyScalar(2 + Math.random() * 4).add(new T.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(2.2)) })
+    for (let j = 0; j < 3; j++) fx.add({ look: Look.wisp, at: at.clone().addScaledVector(ahead, .05 * j), size: .035 * power * near, life: 420 + Math.random() * 380, grow: 3.2, delay: 25 + j * 20,
+      color: new T.Color(0xb9b6b0), drag: 4, velocity: ahead.clone().multiplyScalar(.5).add(new T.Vector3(.05, .16 + Math.random() * .1, 0)) })
+  }
+  /** The way a struck surface faces, from the solid it belongs to. */
+  private facing(p: Vec) {
+    let best = Math.abs(p.y), normal = new T.Vector3(0, 1, 0)
+    for (const b of this.map.solids) {
+      const x = p.x - b.x, z = p.z - b.z
+      if (Math.abs(x) > b.w / 2 + .02 || Math.abs(z) > b.d / 2 + .02 || p.y > b.h + .02) continue
+      for (const [gap, n] of [[Math.abs(b.w / 2 - Math.abs(x)), [Math.sign(x), 0, 0]], [Math.abs(b.d / 2 - Math.abs(z)), [0, 0, Math.sign(z)]],
+        [Math.abs(b.h - p.y), [0, 1, 0]]] as [number, [number, number, number]][]) if (gap < best) { best = gap; normal = new T.Vector3(...n) }
+    }
+    return normal
+  }
+  private strike(pos: T.Vector3, from: T.Vector3) {
+    const n = this.facing(pos), steel = this.map.id === 'foundry'
+    const mark = new T.Mesh(scar, hole())
+    this.effect(mark, pos.clone().addScaledVector(n, .006), .05 + Math.random() * .02, 9000)
+    mark.lookAt(mark.position.clone().add(n))
+    mark.rotateZ(Math.random() * 6)
+    const back = from.clone().sub(pos).normalize(), off = () => new T.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5)
+    for (let j = 0; j < 4; j++) this.fx.add({ look: Look.dust, at: pos.clone().addScaledVector(n, .03), size: .05, life: 260 + Math.random() * 260, grow: 3, drag: 6,
+      color: new T.Color(steel ? 0x77716c : 0xc9b490), velocity: n.clone().multiplyScalar(1 + Math.random() * 1.4).add(off().multiplyScalar(.9)) })
+    for (let j = 0; j < (steel ? 9 : 4); j++) this.fx.add({ look: Look.streak, at: pos, size: .0035, life: 110 + Math.random() * 170, drag: 2, fall: 12,
+      color: new T.Color(0xffa650).multiplyScalar(steel ? 5 : 2.4), velocity: n.clone().multiplyScalar(2.5).add(back.clone().multiplyScalar(1.5)).add(off().multiplyScalar(6)) })
+  }
   private ripple(color: number, at: T.Vector3, facing: T.Vector3, from: number, to: number, duration: number) {
-    const material = halo(color, 2.4), ring = new T.Mesh(wave, material)
+    const material = halo(color, 1.1), ring = new T.Mesh(wave, material)
     this.effect(ring, at, from, duration)
     ring.lookAt(at.clone().add(facing))
     Object.assign(this.particles.at(-1)!, { grow: to, fade: material })
   }
-  private tracer(a: Vec, b: Vec, color = 0xffde8a) {
+  private tracer(a: Vec, b: Vec, color = 0xffd08a) {
     const len = distance(a, b)
     if (len < .55) return
-    const line = cached('fps-line' + color, () => new Batch().box([0, 0, -.5], [.008, .008, 1], color).mesh(unlit, false))
-    this.effect(line, a, 1, 55)
-    line.lookAt(v3(a).multiplyScalar(2).sub(v3(b)))
-    line.scale.z = len
+    this.fx.add({ look: Look.streak, at: v3(a), size: .009, life: 60, color: new T.Color(color).multiplyScalar(3.4), stretch: v3(b).sub(v3(a)) })
   }
   private gunTracer(origin: Vec, end: Vec, aimed: boolean, style?: Flair, hit = false) {
     if (distance(origin, end) <= 1.1) return
@@ -355,11 +406,15 @@ export class View {
     if (e.t === 'burst') {
       this.sound.boom(e.pos, e.smoke)
       if (e.smoke) return
-      this.effect(spark(0xffbd68), e.pos, 1.8, 240)
       this.blast.color.set(0xffa54a)
       this.light(v3(e.pos).add(new T.Vector3(0, .5, 0)), 60, 320)
-      for (let j = 0; j < 20; j++) this.effect(spark(j % 2 ? 0x66402d : 0xff9634), e.pos, .23, 450,
-        { x: Math.sin(j * 1.8) * 6, y: Math.random() * 8, z: Math.cos(j * 1.8) * 6 })
+      const at = v3(e.pos), any = () => new T.Vector3(Math.random() - .5, Math.random() - .35, Math.random() - .5)
+      this.fx.add({ look: Look.flash, at, size: 1.6, life: 90, grow: .6 })
+      for (let j = 0; j < 14; j++) this.fx.add({ look: Look.fire, at: at.clone().addScaledVector(any(), .7), size: .55 + Math.random() * .35, life: 380 + Math.random() * 260, grow: 1.1, drag: 5, velocity: any().multiplyScalar(7) })
+      for (let j = 0; j < 16; j++) this.fx.add({ look: Look.dust, at: at.clone().setY(at.y + .1), size: .3, life: 700 + Math.random() * 400, grow: 2.4, drag: 4,
+        color: new T.Color(0x8f8374), velocity: new T.Vector3(Math.sin(j * 1.8) * 6, Math.random() * 1.6, Math.cos(j * 1.8) * 6) })
+      for (let j = 0; j < 46; j++) this.fx.add({ look: Look.streak, at, size: .007, life: 300 + Math.random() * 450, drag: 1.2, fall: 11,
+        color: new T.Color(0xffa040).multiplyScalar(5), velocity: any().normalize().multiplyScalar(5 + Math.random() * 11) })
     }
     if (e.t !== 'shot') return
     if (e.id === self) {
@@ -380,18 +435,19 @@ export class View {
         start.y -= .15
         const style = flair(actor?.skin)
         for (let j = 0; j < e.impacts.length; j += 4) this.tracer(start, e.impacts[j], style?.core)
-        if (e.gun !== 'wisp') this.effect(muzzle(), start, 1, 75)
+        if (e.gun !== 'wisp') this.burn(this.fx, start, dir, 1)
       }
     }
     for (const pt of e.impacts) {
       if (pt.kind === 'air') continue
       const pos = v3(pt).lerp(v3(e.origin), .024 / Math.max(.05, distance(pt, e.origin)))
-      if (pt.kind !== 'body') this.effect(spark(0x4b3629), pos, .036, 4800)
-      for (let j = 0; j < 3; j++) this.effect(spark(pt.kind === 'body' ? 0xff8d47 : 0xffe195), pos, .046, 170,
-        { x: Math.random() * 3 - 1.5, y: Math.random() * 3, z: Math.random() * 3 - 1.5 })
+      if (pt.kind !== 'body') this.strike(v3(pt), v3(e.origin))
+      else for (let j = 0; j < 6; j++) this.fx.add({ look: j < 3 ? Look.dust : Look.streak, at: pos, size: j < 3 ? .05 : .005, life: 200, grow: 1.6, drag: 5, fall: 8,
+        color: new T.Color(j < 3 ? 0x9a3a2a : 0xff8d47).multiplyScalar(j < 3 ? 1 : 2.4), velocity: new T.Vector3(Math.random() * 3 - 1.5, Math.random() * 2.4, Math.random() * 3 - 1.5) })
     }
   }
   private animateFx(now: number, dt: number, hazards: Hazard[]) {
+    this.fx.update(now, dt)
     for (let j = this.particles.length - 1; j >= 0; j--) {
       const p = this.particles[j], t = (now - p.from) / p.duration
       if (t >= 1) {
@@ -435,8 +491,6 @@ export class View {
       if (!this.kits.has(key)) this.kits.set(key, firstPerson(p.gun, p.skin))
       this.arm = this.kits.get(key)!
       this.style = flair(p.skin)
-      this.flash.removeFromParent()
-      this.armScene.add(this.flash = muzzle(this.style))
       this.armBlast.color.set(this.style?.edge ?? 0xffb866)
       this.wake.material.color.set(this.style?.edge ?? 0xffffff).multiplyScalar(2.4)
       this.armScene.add(this.arm.root)
@@ -470,9 +524,10 @@ export class View {
     this.flash.visible = gun && p.gun !== 'wisp' && now - this.flashAt < 56
     if (this.flash.visible && isGun(p.gun)) {
       this.flash.position.set(...barrel(p.gun)).multiplyScalar(scale).applyEuler(root.rotation).add(root.position)
-      this.flash.rotation.copy(root.rotation)
-      this.flash.rotateZ((now - this.flashAt) / 24)
-      this.flash.scale.setScalar((g.slot === 2 ? .65 : 1) * scale)
+      if (this.flashShown !== this.flashAt) {
+        this.flashShown = this.flashAt
+        this.burn(this.armFx, this.flash.position, new T.Vector3(0, 0, -1).applyEuler(root.rotation), g.slot === 2 ? .62 : 1, this.style, true)
+      }
     }
     this.armBlast.position.copy(this.flash.position)
     this.armBlast.intensity = this.flash.visible ? 1.1 : 0
@@ -486,6 +541,7 @@ export class View {
       this.wake.material.opacity = slash * .8
     }
     this.kick *= Math.exp(-dt * 19)
+    this.armFx.update(now, dt)
     this.renderer.clearDepth()
     this.renderer.render(this.armScene, this.armCamera)
     this.post.occlude(this.armCamera, .07)

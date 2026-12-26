@@ -18,14 +18,18 @@ import { lobbySettings } from './lobby-settings.ts'
 import { Replay } from './replay.ts'
 import { $, Armory, hide, icons, lineup, seconds, text, toast } from './ui.ts'
 import { graphicsMenu } from './graphics-menu.ts'
+import { load } from './graphics.ts'
+import { fetchHaven } from './haven.ts'
 import { View } from './view.ts'
 
 declare const ARENA_REGIONS: boolean
 
-function start() {
+async function start() {
   icons()
   const sound = new ArenaSound(), net = new Connection()
   const replay = new Replay()
+  // Scans go into the maps as they are built. Give a slow connection its limit.
+  if (load().materials) await Promise.race([fetchHaven(), new Promise(done => setTimeout(done, 45000))])
   const view = new View($<HTMLCanvasElement>('world'), sound)
   const ctl = new Controls($<HTMLCanvasElement>('world'), net)
   const hud = new Hud(view, ctl, net), shop = new Armory(view.pictures, ctl.bindings)
@@ -582,7 +586,7 @@ function start() {
   loop()
   hide('opening', true)
 }
-try { start() } catch (e) {
+start().catch(e => {
   console.error(e)
   text('opening', 'FPS Arena needs WebGL 2. Enable graphics acceleration, then reload.')
-}
+})

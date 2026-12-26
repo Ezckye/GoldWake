@@ -9,6 +9,7 @@ import { random } from '../../../shared/world.ts'
 import { BREAKWATER, type Block } from '../../map.ts'
 import { cloudy, daylight, faces, floor, illuminate, Panels, sky, tau, type Face } from './surfaces.ts'
 import { harborTiles, paving } from './harbor-paint.ts'
+import { Props } from './props.ts'
 import type { Weather } from '../sky.ts'
 
 const ivory = 0xffedcf, sand = 0xe3bc87, terra = 0xc45636, cobalt = 0x24639a
@@ -31,8 +32,10 @@ function awning(b: Batch, f: Face, u: number, y: number, w: number, color: numbe
   for (const i of [0, n]) b.tube(p(i, -.67, .03), p(i, -.4, .78), .029, wood, 5)
 }
 const lanterns: V[] = []
+let props = new Props()
 function lantern(b: Batch, lit: Batch, f: Face, u: number, y: number) {
   lanterns.push(f.point(u, y - .25, .9))
+  if (props.ready) return props.hang('lamp', f, u, y - .45, 0, .52)
   const { point, bar } = f
   bar(u, y + .26, .16, .07, .075, .31, ink)
   b.tube(point(u, y + .09, .23), point(u, y + .23, .23), .18, ink, 6, .045)
@@ -57,6 +60,7 @@ function cargo(b: Batch, panels: Panels, a: Block, r: () => number) {
   const { x, z, w, h, d, style, base = 0 } = a
   const garden = style === 'planter', well = style === 'well', ceramic = well || garden
   const height = h - base
+  if (!ceramic && props.fill('crate', a, r, [1, .86, .74, .94])) return
   panels.top(well ? 'mosaic' : 'boards', a)
   const color = ceramic ? ivory : wood
   for (const f of faces(b, panels, a)) {
@@ -96,9 +100,11 @@ function cargo(b: Batch, panels: Panels, a: Block, r: () => number) {
   }
 }
 
+const quayWall = (a: Block) => a.kind === 'rim' && a.style === 'quay'
 function architecture(b: Batch, lights: Batch, panels: Panels, a: Block, r: () => number) {
   const { x, z, w, h, d, kind, style, side, base = 0 } = a
   const color = side ? terra : jade, sign = side ? -1 : 1
+  if (quayWall(a)) for (const f of faces(b, panels, a)) for (const u of [-2.6, 2.6]) props.hang('ring', f, u, 1.72, .09)
   if (kind === 'step') {
     b.box([x, h / 2, z], [w, h, d], sand)
     b.box([x, h - .064, z + sign * .265], [w, .128, .089], ivory)
@@ -171,11 +177,14 @@ function architecture(b: Batch, lights: Batch, panels: Panels, a: Block, r: () =
           bar(0, h * (front ? .49 : .315), .06, span * .89, .125, .18, wood)
           if (style === 'fish') {
             // Cork floats and a life ring over the blue stall.
+            props.hang('ring', f, width * .348, h * .55, .1)
+            if (!props.ready) {
             const hoop = f.point(width * .348, h * .55, .13)
             b.hoop(hoop, .365, .078, 0xf6682a, [0, 0, 0], 16)
             for (const s of [-1, 1]) {
               bar(width * .348 + s * .368, h * .55, .13, .168, .169, .161, ivory)
               bar(width * .348, h * .55 + s * .368, .13, .169, .168, .161, ivory)
+            }
             }
             for (let j = 0; j < 6; j++)
               b.rock(f.point(-width * .36 + .23 * j, h * .345, .14), [.108, .085, .104], j % 2 ? ivory : terra)
@@ -257,14 +266,25 @@ function seafront(scene: T.Scene, panels: Panels, lights: Batch) {
   for (let i = 0; i < 46; i++) {
     const a = i * tau / 46, radius = 62 + r() * 33, x = Math.sin(a) * radius, z = Math.cos(a) * radius
     const h = r() * 18 + 6
-    b.rock([x, -6, z], [13, h, 14], 0x7295ab, [0, a, 0])
-    b.rock([x, h * .32 - 1, z], [10, h * .48, 11], 0x70a970, [0, a, 0])
+    b.grain = 7
+    b.rock([x, -6, z], [13, h, 14], props.ready ? 0x8d8878 : 0x7295ab, [0, a, 0])
+    b.grain = 8
+    b.rock([x, h * .32 - 1, z], [10, h * .48, 11], props.ready ? 0x68763f : 0x70a970, [0, a, 0])
+    b.grain = undefined
     hills.push({ center: [x, h * .32 - 1, z], size: [10, h * .48, 11], turn: a })
   }
   for (const s of [-1, 1]) {
     // A gap in each waterfront reveals sails. The bell tower and light are
     // deliberately on opposite ends, so even the skyline tells you the side.
-    sailboat(b, s * 28, -s * 8, s > 0 ? cobalt : terra)
+    if (!props.ready) sailboat(b, s * 28, -s * 8, s > 0 ? cobalt : terra)
+    // Two traders lie off the low walls and two more farther out.
+    props.add('ship', { at: [s * 39, -2.05, -s * 9], turn: s * 1.42, size: .82 }, { at: [s * 21, -2.1, s * 60], turn: .5 + s, size: .9 })
+    for (const z of [-3.2, 0, 3.2]) props.add('plant', { at: [s * 18.5, 2.55, -s * 8 + z], turn: z * 2, size: .62 + r() * .15 })
+    props.add('cannon', { at: [s * 18.5, 2.55, -s * 8 + 1.6], turn: s * Math.PI / 2, size: .72 }, { at: [s * 18.5, 2.55, -s * 8 - 1.6], turn: s * Math.PI / 2, size: .72 })
+    for (let i = 0; i < 4; i++) props.add('buoy', { at: [s * (25 + i * 5), -2.1, -s * (2 + i * 6)], turn: i, size: 1.1 })
+    // Pots along the wall tops, which nobody can reach.
+    for (let i = -5; i <= 5; i++) if (Math.abs(i) > 1) props.add('plant', { at: [i * 3.3 + r(), 4.7, s * 24.5], turn: r() * 6, size: .7 + r() * .5 })
+    for (let i = 0; i < 6; i++) props.add('plant', { at: [s * 18.5, 5.05, s * (-2.5 + i * 4.7 + r())], turn: r() * 6, size: .7 + r() * .5 })
     for (let i = 0; i < 6; i++) {
       const x = s * (i < 3 ? 24 + r() * 4 : -19 + (i - 3) * 14)
       const z = i < 3 ? s * (i === 0 ? -21 : i === 1 ? 6 : 18) : s * (30 + r() * 9)
@@ -335,15 +355,16 @@ function seafront(scene: T.Scene, panels: Panels, lights: Batch) {
 
 // A bright trade-wind noon: separate white heaps over deep blue.
 const fair: Weather = {
-  horizon: 0xfff0cc, middle: 0x65d9f9, zenith: 0x1761b0,
+  horizon: 0xe9ecdf, middle: 0x93c1dc, zenith: 0x3a6ba3,
   sun: new T.Vector3(-22, 31, 17), light: new T.Color(1.12, 1.03, .88), shade: new T.Color(.36, .52, .74), bounce: new T.Color(.42, .5, .56),
   cover: .56, base: 1150, top: 2900, veil: .4, disc: new T.Color(1, .93, .72), glow: .7,
 }
 export function harbor(scene: T.Scene, defusal: boolean, mirror: Mirror) {
-  scene.fog = new T.FogExp2(0xb7e6ed, .0082)
+  scene.fog = new T.FogExp2(0xbfd8df, .0074)
   scene.background = new T.Color(0x8fe4ec)
   daylight(scene, [-22, 31, 17], 34, 0xffe9c4, 0xfffcf4, 0xb6c9e8)
   sky(scene, fair)
+  props = new Props()
   floor(scene, BREAKWATER, c => paving(c, defusal), mirror, .565)
   const b = new Batch(), lights = new Batch(), panels = new Panels(harborTiles, { crate: Kind.wood, fresh: Kind.wood, boards: Kind.wood,
     azulejo: Kind.ceramic, mosaic: Kind.ceramic, clay: Kind.clay }), r = random(46103)
@@ -354,5 +375,6 @@ export function harbor(scene: T.Scene, defusal: boolean, mirror: Mirror) {
   bunting(b, [-19.6, 8.8, 0], [19.6, 8.8, 0], 2.25, 34)
   illuminate(scene, lanterns, 0xffb454, 1.5, 5)
   seafront(scene, panels, lights)
+  props.build(scene)
   scene.add(b.mesh(), lights.mesh(unlit, false), panels.mesh())
 }

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { Batch, base } from '../../client/art/batch.ts'
 import { load } from './graphics.ts'
+import { haven, spans } from './haven.ts'
 
 // Physically based materials for the arena. Every map is generated from the
 // painted atlases and noise, so nothing is downloaded and lettering stays sharp.
@@ -97,15 +98,24 @@ function detailMaps() {
 
 // ---------------------------------------------------------------- materials
 
+// The same two arrays whichever way the surfaces were made: relative color,
+// then slope and roughness.
+function closeups() {
+  if (haven) return { shade: haven.shade, bend: haven.bend, spans }
+  const map = detailMaps()
+  return { shade: map, bend: map, spans: spans.map(() => .87) }
+}
 const detailPars = `
-  uniform mediump sampler2DArray detailMap;
+  uniform mediump sampler2DArray shadeMap;
+  uniform mediump sampler2DArray bendMap;
+  uniform float spans[9];
   uniform mat3 normalMatrix;
   varying vec3 vSpot;
   varying vec3 vFacet;
-  vec4 closeUp(vec3 p,vec3 dx,vec3 dy,vec3 axis,float layer){
-    if(axis.y>.5)return textureGrad(detailMap,vec3(p.zx,layer),dx.zx,dy.zx);
-    if(axis.x>.5)return textureGrad(detailMap,vec3(p.zy,layer),dx.zy,dy.zy);
-    return textureGrad(detailMap,vec3(p.xy,layer),dx.xy,dy.xy);
+  vec4 closeUp(mediump sampler2DArray map,vec3 p,vec3 dx,vec3 dy,vec3 axis,float layer){
+    if(axis.y>.5)return textureGrad(map,vec3(p.zx,layer),dx.zx,dy.zx);
+    if(axis.x>.5)return textureGrad(map,vec3(p.zy,layer),dx.zy,dy.zy);
+    return textureGrad(map,vec3(p.xy,layer),dx.xy,dy.xy);
   }
 `
 // Project the detail along the dominant axis. One layer reads at a few metres,
@@ -113,30 +123,51 @@ const detailPars = `
 const detailBody = (layer: string) => `
   vec3 facet=abs(vFacet);
   vec3 axis=step(facet.yzx,facet)*step(facet.zxy,facet);
-  vec3 spotX=dFdx(vSpot),spotY=dFdy(vSpot);
-  float layer=${layer};
+  float code=${layer},layer=code>4.5?code-1.:code>3.5?2.:code;
+  #ifndef SCANNED
+    if(layer>3.5)layer=0.;
+  #endif
+  float size=1./spans[int(layer)];
+  vec3 spotX=dFdx(vSpot)*size,spotY=dFdy(vSpot)*size,spot=vSpot*size;
   float reach=1.-smoothstep(.9,2.6,vViewPosition.z);
-  vec4 broad=closeUp(vSpot*1.15,spotX*1.15,spotY*1.15,axis,layer)-.5;
-  vec4 close=closeUp(vSpot*5.3,spotX*5.3,spotY*5.3,axis,layer)-.5;
-  vec4 micro=broad*(1.-reach*.6)+close*(.55+reach*.7);
-  diffuseColor.rgb*=1.+micro.a*detailAmount;
+  vec4 bend0=closeUp(bendMap,spot,spotX,spotY,axis,layer),bend1=closeUp(bendMap,spot*4.3,spotX*4.3,spotY*4.3,axis,layer);
+  #ifdef SCANNED
+    vec3 shade0=closeUp(shadeMap,spot,spotX,spotY,axis,layer).rgb*2.,shade1=closeUp(shadeMap,spot*4.3,spotX*4.3,spotY*4.3,axis,layer).rgb*2.;
+    vec4 micro=vec4((bend0.rg-.502)*2.4+(bend1.rg-.502)*1.5*reach,bend0.b-.5,0.);
+    float faded=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+    // Paint outdoors never keeps the saturation of a fresh swatch.
+    diffuseColor.rgb=mix(vec3(faded),diffuseColor.rgb,SATURATION)*.94;
+    diffuseColor.rgb*=mix(vec3(1.),shade0*mix(vec3(1.),shade1,reach*.55),(DETAIL));
+  #else
+    vec4 micro=(bend0-.5)*(1.-reach*.6)+(bend1-.5)*(.55+reach*.7);
+    diffuseColor.rgb*=1.+micro.a*detailAmount;
+  #endif
 `
 const detailNormal = `
   vec3 bend=axis.y>.5?vec3(micro.g,0.,micro.r):axis.x>.5?vec3(0.,micro.g,micro.r):vec3(micro.r,micro.g,0.);
   normal=normalize(normal+normalMatrix*bend*detailDepth);
 `
 type Shader = Parameters<T.Material['onBeforeCompile']>[0]
-function addDetail(shader: Shader, layer: string, amount: number, depth: number, attributes = '') {
-  shader.uniforms.detailMap = { value: detailMaps() }
+function addDetail(shader: Shader, layer: string, amount: number, depth: number, attributes = '', strength = '.9', saturation = .8) {
+  const { shade, bend, spans } = closeups()
+  Object.assign(shader.uniforms, { shadeMap: { value: shade }, bendMap: { value: bend }, spans: { value: spans } })
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vSpot;varying vec3 vFacet;' + attributes)
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot=position;vFacet=normal;')
+    // Copies of one model start at different places in the pattern.
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vSpot=position;vFacet=normal;
+      #ifdef USE_INSTANCING
+        vSpot=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz))+fract(instanceMatrix[3].xyz*.37)*3.;
+      #endif`)
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>
+      ${haven ? '#define SCANNED' : ''}
+      #define SATURATION ${saturation.toFixed(2)}
+      #define DETAIL ${strength}
       #define detailAmount ${amount.toFixed(3)}
-      #define detailDepth ${depth.toFixed(3)}` + detailPars)
+      #define detailDepth ${(haven ? depth * 2.1 : depth).toFixed(3)}` + detailPars)
     .replace('#include <color_fragment>', '#include <color_fragment>' + detailBody(layer))
-    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+micro.b*.3,.04,1.);')
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+micro.b*.45,.04,1.);')
     .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + detailNormal)
 }
 
@@ -144,8 +175,7 @@ function addDetail(shader: Shader, layer: string, amount: number, depth: number,
 function painted() {
   const m = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 1, metalness: 0 })
   m.onBeforeCompile = shader => {
-    addDetail(shader, 'vSurface.w>3.5?0.:vSurface.w>2.5?3.:vSurface.w>1.5?2.:vSurface.w>.5?1.:0.', .5, .32,
-      'attribute vec4 matter;varying vec4 vSurface;')
+    addDetail(shader, 'vSurface.w', .5, .32, 'attribute vec4 matter;varying vec4 vSurface;', '.9*(1.-max(vSurface.x,vSurface.y)*.75)')
     shader.vertexShader = shader.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurface=vec4(matter.xyz,floor(matter.w*255.+.5));')
       .replace('#include <shadowmap_vertex>', T.ShaderChunk.shadowmap_vertex.replace(
@@ -156,10 +186,10 @@ function painted() {
       // Skin and leaves are smooth. Metal gets its shape from the reflection.
       .replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
-        roughnessFactor=mix(vSurface.w>.5&&vSurface.w<1.5?.62:.84,.27,vSurface.z);
+        roughnessFactor=mix(vSurface.w>.5&&vSurface.w<1.5?.6:.84,.27,vSurface.z);
         roughnessFactor=mix(roughnessFactor,.52,max(vSurface.y,vSurface.x));`)
       // Inlaid gems and indicator lights give off their own light.
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif(vSurface.w>3.5)totalEmissiveRadiance+=diffuseColor.rgb*2.6;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif(vSurface.w>3.5&&vSurface.w<4.5)totalEmissiveRadiance+=diffuseColor.rgb*2.6;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=smoothstep(.2,.6,vSurface.z)*.88;')
       .replace('#include <lights_physical_pars_fragment>', `
         #include <lights_physical_pars_fragment>
@@ -193,7 +223,7 @@ export function architecture({ map, normalMap, surface }: Maps) {
   const m = new T.MeshStandardMaterial({ map, normalMap, roughnessMap: surface, metalnessMap: surface, aoMap: surface,
     roughness: 1, metalness: 1, normalScale: new T.Vector2(1, 1) })
   m.onBeforeCompile = shader => {
-    addDetail(shader, 'vKind', .34, .2, 'attribute float kind;varying float vKind;')
+    addDetail(shader, 'vKind', .34, .2, 'attribute float kind;varying float vKind;', '.72', .86)
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind=kind;')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vKind;')
@@ -205,11 +235,11 @@ export function architecture({ map, normalMap, surface }: Maps) {
 
 export type Mirror = { map: { value: T.Texture | null }; size: { value: T.Vector2 }; power: { value: number } }
 /** Paving. The surface alpha marks standing water, which shows the planar reflection. */
-export function ground({ map, normalMap, surface }: Maps, mirror: Mirror) {
+export function ground({ map, normalMap, surface }: Maps, mirror: Mirror, mineral = 0) {
   const m = new T.MeshStandardMaterial({ map, normalMap, roughnessMap: surface, metalnessMap: surface, aoMap: surface,
     roughness: 1, metalness: 1 })
   m.onBeforeCompile = shader => {
-    addDetail(shader, '0.', .42, .3)
+    addDetail(shader, mineral + '.', .42, .3, '', '.8', .85)
     Object.assign(shader.uniforms, { mirrorMap: mirror.map, mirrorSize: mirror.size, mirrorPower: mirror.power })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D mirrorMap;uniform vec2 mirrorSize;uniform float mirrorPower;')
@@ -230,7 +260,7 @@ export function ground({ map, normalMap, surface }: Maps, mirror: Mirror) {
         }
         vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;`)
   }
-  m.customProgramCacheKey = () => 'arena-ground'
+  m.customProgramCacheKey = () => 'arena-ground' + mineral
   return m
 }
 

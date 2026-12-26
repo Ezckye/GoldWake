@@ -104,12 +104,22 @@ export function harborScenery(scene: T.Scene, map: ArenaMap, hills: Hill[]) {
   const tree = new Batch()
   tree.chamfer = false
   tree.tube([0, -.6, 0], [0, 1.4, 0], .14, 0x5f4a30, 6, .09)
-  for (const [y, k] of [[1.5, .95], [2.15, .8], [2.75, .5]]) tree.matter([.35, 0, 0]).rock([(k - .8) * .4, y, 0], [k, k * .72, k], 0xffffff, [0, k * 5, 0])
+  // A canopy of loose leaf clusters reads as a tree, where solid blobs do not.
+  tree.matter([.35, 0, 0])
+  for (let i = 0; i < 130; i++) {
+    const a = i * 2.4, up = 1 - 2 * (i + .5) / 130, ring = Math.sqrt(1 - up * up), far = .8 + r() * .32, lobe = 1 + .22 * Math.sin(a * 2.1 + up * 4)
+    const p: [number, number, number] = [Math.cos(a) * ring * far * lobe, 2 + up * .95 * far, Math.sin(a) * ring * far * lobe], s = .2 + r() * .16
+    const tint = new T.Color().setScalar(.55 + .5 * (up * .5 + .5) + r() * .15)
+    for (const t of [r() * 3, r() * 3 + 1.5]) {
+      const u = Math.cos(t) * s, v = Math.sin(t) * s, w = (r() - .5) * s
+      tree.quad([p[0] - u, p[1] - s * .7, p[2] - v], [p[0] + u, p[1] - s * .5 + w, p[2] + v], [p[0] + u * .8, p[1] + s * .8, p[2] + v * .8 + w], [p[0] - u * .7, p[1] + s * .6 + w, p[2] - v], tint)
+    }
+  }
   const pine = new Batch()
   pine.chamfer = false
   pine.tube([0, -.6, 0], [0, 1, 0], .12, 0x4d3a28, 6)
   for (let i = 0; i < 4; i++) pine.matter([.25, 0, 0]).tube([0, .5 + i * .72, 0], [0, 1.6 + i * .72, 0], 1 - i * .2, 0xffffff, 7, .06)
-  const greens = [0x4b8f4a, 0x62a04c, 0x3c7f4f, 0x7fae4e, 0x55935e]
+  const greens = [0x4f6a35, 0x5f7a3c, 0x43603a, 0x74843f, 0x567045]
   const grown = (p: { x: number; y: number; z: number }, low: number, high: number): Place => {
     const s = low + r() * (high - low)
     return { ...p, turn: r() * tau, size: [s, s * (.85 + r() * .4), s], tint: greens[Math.floor(r() * 5)] }
