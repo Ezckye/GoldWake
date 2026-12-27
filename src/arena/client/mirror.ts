@@ -15,12 +15,13 @@ export class Reflection {
   private q = new T.Vector4()
   private look = new T.Vector3()
   constructor() { this.camera.layers.set(REFLECTED) }
-  resize(width: number, height: number, scale: number) {
-    this.target?.dispose()
-    this.target = scale ? new T.WebGLRenderTarget(Math.round(width * scale), Math.round(height * scale),
-      { type: T.HalfFloatType, samples: 4 }) : undefined
-    this.shared.map.value = this.target?.texture ?? null
+  resize(width: number, height: number, scale: number, samples: number) {
+    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale))
     this.shared.size.value.set(width, height)
+    if (scale && this.target?.width === w && this.target.height === h && this.target.samples === samples) return
+    this.target?.dispose()
+    this.target = scale ? new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, samples }) : undefined
+    this.shared.map.value = this.target?.texture ?? null
     this.shared.power.value = 0
   }
   render(r: T.WebGLRenderer, scene: T.Scene, eye: T.PerspectiveCamera) {

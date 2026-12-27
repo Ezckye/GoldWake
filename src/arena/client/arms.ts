@@ -1,9 +1,9 @@
 import * as T from 'three'
-import { Batch, cached, shaded, type V } from '../../client/art/batch.ts'
+import { Batch, cached, shaded, type V } from './batch.ts'
 import { CATALOG, WEAPONS, isGun, type GunId, type Item, type WeaponId } from '../catalog.ts'
 import { skinById, type Skin } from '../skins.ts'
 import { enamel, palette } from './finish-art.ts'
-import { physical, studioLight } from './pbr.ts'
+import { chargedLacquer, physical, studioLight } from './pbr.ts'
 import { outline } from './inspection.ts'
 
 const black = 0x162433, iron = 0x35475c, edge = 0x718692, gold = 0xe4a044, light = 0xffdc88
@@ -400,6 +400,23 @@ export function model(id: Item, skin?: string) {
   })
 }
 
+// Cached models share materials between clones. Give remote guns their own
+// non-emissive artwork while retaining the preview's geometry and color texture.
+export function remoteModel(id: WeaponId, skin?: string) {
+  const selected = finish(id, skin)
+  if (!selected) return model(id)
+  return cached('fps-remote-' + selected.id, () => {
+    const piece = model(id, selected.id)
+    const panel = piece.getObjectByName('enamel') as T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial | T.MeshPhongMaterial>
+    if (panel.material.emissiveMap) {
+      panel.material = panel.material.clone()
+      panel.material.emissiveMap = null
+      panel.material.emissive.set(0)
+    }
+    return piece
+  })
+}
+
 function glove(group: T.Group, support: boolean, z: number) {
   const b = new Batch()
   const s = support ? -1 : 1
@@ -449,10 +466,14 @@ export function firstPerson(id: WeaponId, skin?: string) {
   const right = glove(root, false, 0)
   const left = pattern?.grip ? glove(support, true, pattern.grip) : undefined
   const piece = model(id, skin)
+  const charge = new T.Uniform(0)
+  const panel = piece.getObjectByName('enamel')
+  if (panel instanceof T.Mesh && panel.material instanceof T.MeshPhysicalMaterial && panel.material.emissiveMap)
+    panel.material = chargedLacquer(panel.material, charge)
   root.add(piece, support)
   const sleeves = (lift: number) => { right(lift); left?.(lift) }
   sleeves(0)
-  return { root, support, sleeves, front: pattern?.front ?? 0, contour: outline(piece, id === 'knife') }
+  return { root, support, sleeves, charge, front: pattern?.front ?? 0, contour: outline(piece, id === 'knife') }
 }
 
 export function lightArms(scene: T.Scene) {

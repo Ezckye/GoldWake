@@ -2,10 +2,6 @@ import * as T from 'three'
 import {FullScreenQuad} from 'three/examples/jsm/postprocessing/Pass.js'
 import {FXAAShader} from 'three/examples/jsm/shaders/FXAAShader.js'
 
-export type Tier='high'|'balanced'|'low'
-export const tier=(quality:number):Tier=>quality>.9?'high':quality>.61?'balanced':'low'
-const touch=()=>matchMedia('(pointer: coarse)').matches
-
 const vertexShader='varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}'
 const pass=(fragmentShader:string,uniforms:Record<string,T.IUniform>,extra:T.ShaderMaterialParameters={})=>
   new FullScreenQuad(new T.ShaderMaterial({vertexShader,fragmentShader,uniforms,depthTest:false,depthWrite:false,...extra})) as Quad
@@ -110,6 +106,7 @@ const spreadShader=`
 // used to clip roll off. A filmic curve would wash out the whole picture.
 const finishShader=`
   uniform sampler2D scene;
+  uniform bool forFXAA;
   uniform sampler2D bloom;
   uniform float strength;
   uniform vec2 texel;
@@ -139,7 +136,14 @@ const finishShader=`
     c=mix(each,c*level/max(peak,.0001),.75);
     vec2 v=vUv-.5;
     c*=1.-.11*smoothstep(.2,.62,dot(v,v)*1.25);
-    gl_FragColor=sRGBTransferOETF(vec4(c,1.));
+    // FXAA estimates contrast in display space. The direct path goes straight
+    // to the canvas using the renderer's selected output color space.
+    gl_FragColor=vec4(c,1.);
+    if(forFXAA){
+      gl_FragColor=sRGBTransferOETF(gl_FragColor);
+    }else{
+      #include <colorspace_fragment>
+    }
     gl_FragColor.rgb+=(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)/255.;
   }
 `
@@ -212,7 +216,7 @@ const airResolve=`
 `
 const layShader='uniform sampler2D air;varying vec2 vUv;void main(){gl_FragColor=texture2D(air,vUv);}'
 
-/** Per-feature control for the arena menu. The race goes by quality alone. */
+/** Per-feature control for the arena menu. */
 export type Effects={samples:number;fxaa:boolean;occlusion:number;bloom:number;fog:number}
 /** Shadow tint, highlight tint and exposure, contrast, saturation. */
 export type Grade={shade:T.Vector3;gleam:T.Vector3;mood:T.Vector3;bloom:number}
@@ -222,7 +226,6 @@ export type Air={sun:T.DirectionalLight;ambient:T.Color;density:number;falloff:n
 /** Draw into a linear HDR frame, then resolve it to the canvas. */
 export class Post{
   private renderer:T.WebGLRenderer
-  private tier:Tier='low'
   readonly hdr:boolean
   private frame?:T.WebGLRenderTarget
   private ldr?:T.WebGLRenderTarget
@@ -230,7 +233,6 @@ export class Post{
   private smooth?:T.WebGLRenderTarget
   private fogs:T.WebGLRenderTarget[]=[]
   private vapor?:T.WebGLRenderTarget
-  private sharp=true
   private key=''
   air?:Air
   grade:Grade=neutral
@@ -247,31 +249,32 @@ export class Post{
     blendSrc:T.OneFactor,blendDst:T.SrcAlphaFactor,blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneFactor})
   private bright=pass(brightShader,{source:input(),texel:input(new T.Vector2()),threshold:input(0)})
   private spread=pass(spreadShader,{source:input(),texel:input(new T.Vector2())},{transparent:true,blending:T.AdditiveBlending})
-  private composite=pass(finishShader,{scene:input(),bloom:input(),strength:input(0),texel:input(new T.Vector2()),shade:input(neutral.shade),gleam:input(neutral.gleam),mood:input(neutral.mood)})
-  private fxaa=pass(FXAAShader.fragmentShader.replace('_SubpixelBlending = 1.0','_SubpixelBlending = 0.4'),
+  private composite=pass(finishShader,{forFXAA:input(false),scene:input(),bloom:input(),strength:input(0),texel:input(new T.Vector2()),shade:input(neutral.shade),gleam:input(neutral.gleam),mood:input(neutral.mood)})
+  private fxaa=pass(FXAAShader.fragmentShader.replace('_SubpixelBlending = 1.0','_SubpixelBlending = 0.4')
+    .replace('gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );',
+      'gl_FragColor = sRGBTransferEOTF(ApplyFXAA(tDiffuse, resolution.xy, vUv));\n#include <colorspace_fragment>\n'),
     {tDiffuse:input(),resolution:input(new T.Vector2())})
   constructor(renderer:T.WebGLRenderer){
     this.renderer=renderer
     this.hdr=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float')
   }
   /** Match the canvas after its size, pixel ratio or quality changes. */
-  resize(quality:number,effects?:Effects){
-    const {x:w,y:h}=this.renderer.getDrawingBufferSize(new T.Vector2()),next=tier(quality)
-    const key=[next,w,h,JSON.stringify(effects)].join()
-    if(!this.hdr||this.key===key)return
+  resize(effects:Effects){
+    const {x:w,y:h}=this.renderer.getDrawingBufferSize(new T.Vector2())
+    const key=[w,h,JSON.stringify(effects)].join()
+    if(this.key===key)return
     this.key=key
     this.frame?.depthTexture?.dispose()
     for(const t of [this.frame,this.ldr,this.ao,this.smooth,...this.fogs,...this.chain])t?.dispose()
-    this.tier=next
     const half={type:T.HalfFloatType,depthBuffer:false}
-    const taps=effects?.occlusion??(next==='high'?12:next==='balanced'&&!touch()?7:0),fog=effects?.fog??0
-    const shaded=taps>0,levels=effects?effects.bloom?6:0:next==='low'?0:next==='high'?5:4
-    this.sharp=effects?.fxaa??true
-    this.frame=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,samples:effects?.samples??4,
-      ...((shaded||fog||effects)&&{depthTexture:new T.DepthTexture(w,h)})})
+    const taps=this.hdr?effects.occlusion:0,fog=this.hdr?effects.fog:0
+    const shaded=taps>0,levels=this.hdr&&effects.bloom?6:0
+    // Smoke needs scene depth even on WebGL 2 devices without HDR targets.
+    this.frame=new T.WebGLRenderTarget(w,h,{type:this.hdr?T.HalfFloatType:T.UnsignedByteType,
+      samples:effects.samples,depthTexture:new T.DepthTexture(w,h)})
     this.vapor?.dispose()
     this.vapor=undefined
-    this.ldr=new T.WebGLRenderTarget(w,h,{depthBuffer:false})
+    this.ldr=effects.fxaa?new T.WebGLRenderTarget(w,h,{depthBuffer:false}):undefined
     const size=(k:number)=>[Math.max(1,Math.ceil(w/k)),Math.max(1,Math.ceil(h/k))] as const
     this.ao=shaded?new T.WebGLRenderTarget(...size(taps>16?1:2),{...half,minFilter:T.NearestFilter,magFilter:T.NearestFilter}):undefined
     this.smooth=shaded?new T.WebGLRenderTarget(w,h,{depthBuffer:false}):undefined
@@ -316,7 +319,7 @@ export class Post{
   overlay(quad:FullScreenQuad,camera:T.PerspectiveCamera){
     const frame=this.frame
     if(!frame?.depthTexture)return false
-    this.vapor??=new T.WebGLRenderTarget(frame.width,frame.height,{type:T.HalfFloatType,depthBuffer:false})
+    this.vapor??=new T.WebGLRenderTarget(frame.width,frame.height,{type:frame.texture.type,depthBuffer:false})
     this.run(quad as Quad,this.vapor,{depth:frame.depthTexture,inverse:camera.projectionMatrixInverse,world:camera.matrixWorld})
     this.run(this.lay,frame,{air:this.vapor.texture})
     return true
@@ -332,7 +335,7 @@ export class Post{
     this.run(this.shade,this.frame,{occlusion:this.smooth.texture})
   }
   finish(){
-    if(!this.frame||!this.ldr)return
+    if(!this.frame)return
     let source=this.frame
     for(const [i,target] of this.chain.entries()){
       this.run(this.bright,target,{source:source.texture,texel:new T.Vector2(1/source.width,1/source.height),threshold:i?0:1.02})
@@ -342,7 +345,9 @@ export class Post{
       const from=this.chain[i]
       this.run(this.spread,this.chain[i-1],{source:from.texture,texel:new T.Vector2(.5/from.width,.5/from.height)})
     }
-    this.run(this.composite,this.sharp?this.ldr:null,{scene:this.frame.texture,bloom:this.chain[0]?.texture??null,strength:this.chain.length?this.grade.bloom:0,shade:this.grade.shade,gleam:this.grade.gleam,mood:this.grade.mood,texel:new T.Vector2(1/this.ldr.width,1/this.ldr.height)})
-    if(this.sharp)this.run(this.fxaa,null,{tDiffuse:this.ldr.texture,resolution:new T.Vector2(1/this.ldr.width,1/this.ldr.height)})
+    const texel=new T.Vector2(1/this.frame.width,1/this.frame.height)
+    this.run(this.composite,this.ldr??null,{forFXAA:!!this.ldr,scene:this.frame.texture,bloom:this.chain[0]?.texture??null,
+      strength:this.chain.length?this.grade.bloom:0,shade:this.grade.shade,gleam:this.grade.gleam,mood:this.grade.mood,texel})
+    if(this.ldr)this.run(this.fxaa,null,{tDiffuse:this.ldr.texture,resolution:texel})
   }
 }

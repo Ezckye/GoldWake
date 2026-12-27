@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { Batch, canvasTexture, unlit, type V } from '../../../client/art/batch.ts'
+import { Batch, canvasTexture, unlit, type V } from '../batch.ts'
 import { random } from '../../../shared/world.ts'
 import { FOUNDRY, type Block } from '../../map.ts'
 import { cloudy, daylight, faces, floor, illuminate, marching, Panels, sky, tau, type Face } from './surfaces.ts'
@@ -408,6 +408,7 @@ const dusk: Weather = {
   cover: .6, base: 1300, top: 2700, veil: .75, disc: new T.Color(1.5, 1, .5), glow: 1,
 }
 export function works(scene: T.Scene, defusal: boolean, mirror: Mirror) {
+  fires.length = 0
   scene.background = new T.Color(0xffba84)
   scene.fog = new T.FogExp2(0xe5b1a1, .0046)
   sky(scene, dusk)

@@ -26,9 +26,6 @@ function start() {
   icons()
   const sound = new ArenaSound(), net = new Connection()
   const replay = new Replay()
-  const view = new View($<HTMLCanvasElement>('world'), sound)
-  const ctl = new Controls($<HTMLCanvasElement>('world'), net)
-  const hud = new Hud(view, ctl, net), shop = new Armory(view.pictures, ctl.bindings)
   const search = new URLSearchParams(location.search)
   const entry = $<HTMLFormElement>('enter'), alias = $<HTMLInputElement>('alias')
   const action = $<HTMLButtonElement>('play'), side = $<HTMLSelectElement>('side')
@@ -49,6 +46,9 @@ function start() {
   let invited = !!roomKey(invitedCode, invitedSize)
   let size: Size = invited && isSize(invitedSize) ? invitedSize : 1
   let matchMode: ArenaMode = invited ? arenaMode(invitedCode) : search.get('game') === 'defusal' ? 'defusal' : 'elimination'
+  const view = new View($<HTMLCanvasElement>('world'), sound, matchMode)
+  const ctl = new Controls($<HTMLCanvasElement>('world'), net)
+  const hud = new Hud(view, ctl, net), shop = new Armory(view.pictures, ctl.bindings)
   let code = invited ? invitedCode : search.get('mode') === 'local' ? 'LOCAL' : 'OPEN'
   let panel: 'shop' | 'pause' | 'chat' | '' = '', teamChat = false, joining = false
   let frame: Snapshot | undefined, latest = 0, frames = 0, measured = 0, fps = 0
@@ -201,6 +201,7 @@ function start() {
     }
   }
   function settings() {
+    refreshGraphics()
     const access = !frame ? creating() ? 'create' : 'hidden' :
       publicRoom(net.room) ? 'hidden' : frame.phase !== 'warmup' ? 'locked' : net.id === frame.host ? 'host' : 'guest'
     lobby.refresh(matchMode, access, frame?.rules ?? (access === 'create' ? drafts[matchMode] : defaults(matchMode)))
@@ -263,7 +264,7 @@ function start() {
   range('scope', ctl.scope, n => { ctl.scope = n })
   range('fov', view.fov, n => { view.fov = n })
   const sight = $<HTMLSelectElement>('sight')
-  graphicsMenu(view.graphics, () => view.resize())
+  const refreshGraphics = graphicsMenu(view.graphics, () => view.resize(), () => joining || !!frame || ctl.active)
   sight.value = localStorage.getItem('gw:fps:sight') || '#7bffdf'
   const setSight = () => document.documentElement.style.setProperty('--aim', sight.value)
   sight.onchange = () => { setSight(); localStorage.setItem('gw:fps:sight', sight.value) }

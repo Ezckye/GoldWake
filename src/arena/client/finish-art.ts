@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { lacquer, physical } from './pbr.ts'
-import { canvasTexture, type Batch } from '../../client/art/batch.ts'
+import { canvasTexture, type Batch } from './batch.ts'
 import { skinById, type Skin, type Collection, type FinishWeapon } from '../skins.ts'
 
 // Dark enamel, accent, bright etch, metal. Names live in skins.ts and
@@ -72,6 +72,7 @@ export function enamel(panels: Batch, skin: Skin, front: number) {
   const material = physical ? lacquer(power[skin.tier], skin.tier === 'legendary') : new T.MeshPhongMaterial({ vertexColors: true, side: T.DoubleSide,
     flatShading: true, specular: 0x303336, shininess: 26 })
   const mesh = panels.mesh(material, false)
+  mesh.name = 'enamel'
   const g = mesh.geometry, p = g.getAttribute('position'), n = g.getAttribute('normal')
   const uv = new Float32Array(p.count * 2)
   for (let i = 0; i < p.count; i++) {
@@ -86,17 +87,14 @@ export function enamel(panels: Batch, skin: Skin, front: number) {
   g.setAttribute('uv', new T.BufferAttribute(uv, 2))
   const sharp = physical ? 4 : 1
   const w = sharp * (rifle ? 768 : 512), h = sharp * (blade ? 160 : rifle ? 320 : 288)
-  material.map = canvasTexture(w, h, c => {
+  const paint = (glow: boolean) => canvasTexture(w, h, c => {
     c.scale(w / width, h / height)
     c.translate(-left, -top)
-    draw(c, skin)
+    draw(c, skin, glow)
   })
+  material.map = paint(false)
   if (power[skin.tier]) {
-    material.emissiveMap = canvasTexture(w, h, c => {
-      c.scale(w / width, h / height)
-      c.translate(-left, -top)
-      draw(c, skin, true)
-    })
+    material.emissiveMap = paint(true)
     if (!physical) material.emissive.set(0x8a8a8a)
   }
   return mesh

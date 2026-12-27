@@ -5,7 +5,7 @@ export type Graphics = {
   materials: 0 | 1     // Painted or physically based.
   textures: 2048 | 4096 | 8192
   shadows: 0 | 2048 | 4096 | 8192
-  characters: 0 | 1    // Fighters cast shadows and appear in reflections.
+  characters: 0 | 1    // Ground-contact shadows on visible fighters only.
   reflections: 0 | .5 | 1
   fog: 0 | 16 | 32 | 64 // Steps of volumetric light.
   clouds: 0 | 2048 | 4096 | 6144 // Width of the ray-marched sky.
@@ -21,7 +21,7 @@ export const presets: Record<'ultra' | 'high' | 'balanced' | 'low', Graphics> = 
   ultra: { scale: 1, materials: 1, textures: 8192, shadows: 8192, characters: 1, reflections: 1, fog: 64, clouds: 6144, smoke: 48, occlusion: 32, lamps: 12, bloom: 1, grade: 1, scenery: 1, smoothing: 3 },
   high: { scale: 1, materials: 1, textures: 4096, shadows: 4096, characters: 1, reflections: .5, fog: 32, clouds: 4096, smoke: 24, occlusion: 16, lamps: 12, bloom: 1, grade: 1, scenery: 1, smoothing: 3 },
   balanced: { scale: .85, materials: 1, textures: 2048, shadows: 2048, characters: 0, reflections: 0, fog: 16, clouds: 2048, smoke: 24, occlusion: 8, lamps: 4, bloom: 1, grade: 1, scenery: 1, smoothing: 3 },
-  low: { scale: .6, materials: 0, textures: 2048, shadows: 0, characters: 0, reflections: 0, fog: 0, clouds: 0, smoke: 12, occlusion: 0, lamps: 0, bloom: 0, grade: 0, scenery: 0, smoothing: 3 },
+  low: { scale: .6, materials: 0, textures: 2048, shadows: 0, characters: 0, reflections: 0, fog: 0, clouds: 0, smoke: 12, occlusion: 0, lamps: 0, bloom: 0, grade: 0, scenery: 0, smoothing: 1 },
 }
 export type Preset = keyof typeof presets
 export const choices: { [K in keyof Graphics]: [Graphics[K], string][] } = {
@@ -42,25 +42,33 @@ export const choices: { [K in keyof Graphics]: [Graphics[K], string][] } = {
   smoothing: [[3, 'MSAA + FXAA'], [2, 'MSAA'], [1, 'FXAA'], [0, 'Off']],
 }
 export const names: Record<keyof Graphics, string> = {
-  scale: 'Render scale', materials: 'Materials', textures: 'Texture size', shadows: 'Shadow detail',
-  characters: 'Player shadows', reflections: 'Reflections', fog: 'Volumetric light', clouds: 'Volumetric clouds', smoke: 'Smoke detail', occlusion: 'Ambient occlusion',
+  scale: 'Render scale', materials: 'Materials', textures: 'Color texture size', shadows: 'Shadow detail',
+  characters: 'Player contact shadows', reflections: 'Scenery reflections', fog: 'Volumetric light', clouds: 'Volumetric clouds', smoke: 'Smoke detail', occlusion: 'Ambient occlusion',
   lamps: 'Lamp lighting', bloom: 'Bloom', grade: 'Color grading', scenery: 'Scenery', smoothing: 'Antialiasing',
 }
 /** These shape the map while it is built, so they apply on the next page load. */
 export const onReload: (keyof Graphics)[] = ['materials', 'textures', 'lamps', 'scenery', 'clouds']
 
 const key = 'gw:fps:graphics'
-export function load(): Graphics {
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
-  const store = typeof localStorage === 'undefined' ? undefined : localStorage
+export function load(store: Pick<Storage, 'getItem'> | undefined, coarse: boolean): Graphics {
   let saved: Partial<Record<keyof Graphics, unknown>> = {}
-  try { saved = JSON.parse(store?.getItem(key) ?? '{}') ?? {} } catch { /* Use the preset. */ }
+  let old = 0
+  try {
+    old = Number(store?.getItem('gw:fps:quality'))
+    saved = JSON.parse(store?.getItem(key) ?? '{}') ?? {}
+  } catch { /* Use the preset. */ }
   // Carry over a choice from the previous three-step setting.
-  const old = Number(store?.getItem('gw:fps:quality'))
-  const start = { ...presets[old === .6 ? 'low' : old === .85 ? 'balanced' : old === 1 ? 'high' : coarse ? 'low' : 'ultra'] }
+  const start = { ...presets[old === .6 ? 'low' : old === .85 ? 'balanced' : old === 1 ? 'high' : coarse ? 'low' : 'balanced'] }
   for (const k of Object.keys(choices) as (keyof Graphics)[])
     if ((choices[k] as [unknown, string][]).some(([value]) => value === saved[k])) Object.assign(start, { [k]: saved[k] })
   return start
+}
+// One immutable selection for every map built this page, even after the
+// menu saves pending changes or a second tab updates localStorage.
+export const startup = Object.freeze(load(typeof window === 'undefined' ? undefined : window.localStorage,
+  typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches))
+export function antialiasing(mode: Graphics['smoothing']) {
+  return { samples: mode & 2 ? 4 : 0, fxaa: !!(mode & 1) }
 }
 export function save(g: Graphics) { localStorage.setItem(key, JSON.stringify(g)) }
 export const presetOf = (g: Graphics) => (Object.keys(presets) as Preset[])

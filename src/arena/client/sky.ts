@@ -128,7 +128,7 @@ const domeShader = `
     float mu = max(dot(ray, sun), 0.), off = acos(min(mu, 1.));
     c += disc * glow * (pow(mu, 9.) * .1 + pow(mu, 90.) * .16);
     vec4 cloud = cloudy ? mix(sheet(a, ray, shiftA), sheet(b, ray, shiftB), blend) : vec4(0., 0., 0., 1.);
-    c += disc * (smoothstep(.034, .03, off) * 3.2 + exp(-off * 26.) * .5) * smoothstep(.1, 1., cloud.a);
+    c += disc * ((1. - smoothstep(.03, .034, off)) * 3.2 + exp(-off * 26.) * .5) * smoothstep(.1, 1., cloud.a);
     gl_FragColor = vec4(c * cloud.a + cloud.rgb, 1.);
     #include <colorspace_fragment>
   }
@@ -231,6 +231,12 @@ export class Sky {
     this.spare = []
     this.tile = 0
     this.show(0)
+  }
+  dispose() {
+    this.rest()
+    this.first.target.dispose()
+    this.quad.material.dispose()
+    this.quad.dispose()
   }
 }
 

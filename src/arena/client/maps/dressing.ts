@@ -1,5 +1,5 @@
-import type { Batch, V } from '../../../client/art/batch.ts'
-import { LEAF } from '../../../client/art/surface.ts'
+import type { Batch, V } from '../batch.ts'
+import { LEAF } from '../surface.ts'
 import { physical } from '../pbr.ts'
 import type { Block } from '../../map.ts'
 import { tau, type Face } from './surfaces.ts'

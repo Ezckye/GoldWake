@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { Batch, base } from '../../client/art/batch.ts'
-import { load } from './graphics.ts'
+import { Batch, base } from './batch.ts'
+import { twoSidedShadows } from './surface.ts'
+import { startup } from './graphics.ts'
 
 // Physically based materials for the arena. Every map is generated from the
 // painted atlases and noise, so nothing is downloaded and lettering stays sharp.
@@ -14,14 +15,14 @@ export let renderer: T.WebGLRenderer | undefined
 export let physical = false
 export function prepare(r: T.WebGLRenderer) {
   renderer = r
-  physical = !!load().materials &&
+  physical = !!startup.materials &&
     (r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float'))
   if (!physical) return
   Batch.fine = true
   base.material = painted()
 }
 /** Longest side of a painted sheet that this device can hold. */
-export const sheet = () => Math.min(load().textures, renderer?.capabilities.maxTextureSize ?? 2048)
+export const sheet = () => Math.min(startup.textures, renderer?.capabilities.maxTextureSize ?? 2048)
 
 // ---------------------------------------------------------------- detail maps
 
@@ -148,9 +149,7 @@ function painted() {
       'attribute vec4 matter;varying vec4 vSurface;')
     shader.vertexShader = shader.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurface=vec4(matter.xyz,floor(matter.w*255.+.5));')
-      .replace('#include <shadowmap_vertex>', T.ShaderChunk.shadowmap_vertex.replace(
-        'shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias',
-        'shadowWorldNormal * sign( - dot( shadowWorldNormal, vec3( directionalShadowMatrix[ i ][ 0 ].z, directionalShadowMatrix[ i ][ 1 ].z, directionalShadowMatrix[ i ][ 2 ].z ) ) ) * directionalLightShadows[ i ].shadowNormalBias'))
+      .replace('#include <shadowmap_vertex>', twoSidedShadows)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec4 vSurface;')
       // Skin and leaves are smooth. Metal gets its shape from the reflection.
@@ -234,8 +233,6 @@ export function ground({ map, normalMap, surface }: Maps, mirror: Mirror) {
   return m
 }
 
-/** 1 at the moment you fire, falling to 0. Sends a surge along glowing finishes. */
-export const charge = { value: 0 }
 /** Lacquered artwork on collectible finishes. Power above 0 lights the artwork. */
 export function lacquer(power = 0, pearl = false) {
   const m = new T.MeshPhysicalMaterial({ vertexColors: true, side: T.DoubleSide, roughness: .42, metalness: .3,
@@ -244,6 +241,12 @@ export function lacquer(power = 0, pearl = false) {
   if (!power) return m
   m.emissive.set(0xffffff)
   m.emissiveIntensity = power
+  return m
+}
+
+/** Only a first-person kit gets the animated material and its own firing pulse. */
+export function chargedLacquer(source: T.MeshPhysicalMaterial, charge: T.Uniform<number>) {
+  const m = source.clone()
   m.onBeforeCompile = shader => {
     shader.uniforms.time = clock
     shader.uniforms.charge = charge
@@ -253,10 +256,11 @@ export function lacquer(power = 0, pearl = false) {
         vec2 along=vEmissiveMapUv;
         float tide=.5+.5*sin(along.x*15.-time*2.9+sin(along.y*10.+time*.7)*1.3);
         // A shot pushes a bright front from the grip out to the muzzle.
-        float front=charge*exp(-pow((along.x-(1.-charge)*1.25)*4.,2.));
+        float distanceAlong=(along.x-(1.-charge)*1.25)*4.;
+        float front=charge*exp(-distanceAlong*distanceAlong);
         totalEmissiveRadiance*=.42+.75*tide*tide+charge*.7+front*4.;`)
   }
-  m.customProgramCacheKey = () => 'arena-glow' + pearl
+  m.customProgramCacheKey = () => 'arena-glow'
   return m
 }
 
@@ -407,7 +411,7 @@ export function bake({ canvas, relief, cols, rows, kinds, span, puddles = 0 }: S
 /** Capture a finished map as image-based light. */
 export function surroundings(scene: T.Scene, eye: T.Vector3) {
   const generator = new T.PMREMGenerator(renderer!)
-  const target = generator.fromScene(scene, 0, .1, 240, { size: load().textures > 2048 ? 512 : 256, position: eye })
+  const target = generator.fromScene(scene, 0, .1, 240, { size: startup.textures > 2048 ? 512 : 256, position: eye })
   generator.dispose()
   return target.texture
 }

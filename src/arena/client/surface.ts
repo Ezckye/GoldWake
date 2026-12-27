@@ -10,7 +10,7 @@ export const LEAF:Matter=[.62,0,0]
 export const CLOTH:Matter=[.9,0,0]
 
 // The palettes already use one color per material, so plain colors are enough
-// to recognize metal and skin. Shaded colors need an explicit Batch.matter.
+// to recognize metal and skin. Batch.matter overrides the palette.
 const palette=new Map<number,Matter>()
 const assign=(m:Matter,...colors:number[])=>colors.forEach(c=>palette.set(c,m))
 assign([0,0,.85],0xf7b845,0xe7ab40,0xe4a044,0xffdc88,0xffc259,0xe6a440,0xf4b242,0xffb729)
@@ -21,7 +21,9 @@ assign([0,0,.9],0xbaddeb,0xe5faff)
 assign([0,1,0],0xb36d44,0xe2a371,0x8f543f,0xd48c54,0xcc7851,0xa85e3b,0xdf9664,0x79432d,0xde995d,0xb36949,
   0xb56541,0xd88c56,0xbc7550,0xbd7553,0xa86644,0x93553a)
 assign([.3,0,0],0x185c49,0x00835b,0x317a3e,0x267449,0x52b441,0x37a151,0x88be32,0x26935a)
-export const matterOf=(tint:number|T.Color)=>typeof tint==='number'?palette.get(tint)??MATTE:MATTE
+// Shared palm and sprig painters pass shaded greens as Color objects.
+export const matterOf=(tint:number|T.Color)=>typeof tint==='number'?palette.get(tint)??MATTE:
+  tint.g>tint.r&&tint.g>tint.b?LEAF:MATTE
 
 const direct=`
   #include <lights_lambert_pars_fragment>
@@ -80,7 +82,7 @@ const mirror=`
 `
 // Offset shadow lookups toward the sun on either side of a sheet. The stock
 // offset follows the front normal, which puts a backlit leaf in its own shadow.
-const shadows=T.ShaderChunk.shadowmap_vertex.replace(
+export const twoSidedShadows=T.ShaderChunk.shadowmap_vertex.replace(
   'shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias',
   'shadowWorldNormal * sign( - dot( shadowWorldNormal, vec3( directionalShadowMatrix[ i ][ 0 ].z, directionalShadowMatrix[ i ][ 1 ].z, directionalShadowMatrix[ i ][ 2 ].z ) ) ) * directionalLightShadows[ i ].shadowNormalBias')
 
@@ -91,7 +93,7 @@ export function enrich<M extends T.MeshLambertMaterial>(material:M,all?:Matter){
     shader.vertexShader=shader.vertexShader
       .replace('#include <common>','#include <common>\n'+(all?'':'attribute vec3 matter;\n')+'varying vec3 vMatter;varying vec3 vGrain;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvMatter='+value+';vGrain=position;')
-      .replace('#include <shadowmap_vertex>',shadows)
+      .replace('#include <shadowmap_vertex>',twoSidedShadows)
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <lights_lambert_pars_fragment>',direct+(all?'':noise))
       .replace('#include <color_fragment>',all?'#include <color_fragment>':grain)

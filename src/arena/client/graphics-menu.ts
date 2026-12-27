@@ -1,14 +1,23 @@
-import { choices, names, onReload, presetOf, presets, save, type Graphics, type Preset } from './graphics.ts'
+import { choices, names, onReload, presetOf, presets, save, startup, type Graphics, type Preset } from './graphics.ts'
 import { $ } from './ui.ts'
 
 /** The preset picker and one control per effect, kept in step with each other. */
-export function graphicsMenu(graphics: Graphics, apply: () => void) {
+export function graphicsMenu(graphics: Graphics, apply: () => void, inGame: () => boolean) {
   const preset = $<HTMLSelectElement>('quality'), box = $('graphicsOptions'), note = $('graphicsReload')
-  const started = { ...graphics }, controls = new Map<keyof Graphics, HTMLSelectElement>()
+  const restart = $<HTMLButtonElement>('graphicsRestart'), message = $('graphicsMessage')
+  const controls = new Map<keyof Graphics, HTMLSelectElement>()
+  function refreshReload() {
+    note.hidden = !onReload.some(key => startup[key] !== graphics[key])
+    const playing = inGame()
+    restart.hidden = restart.disabled = playing
+    const hint = playing ? 'Saved. Reload from the lobby after the match. Reloading a Local Wi-Fi host ends the room.'
+      : 'Reload to apply the remaining changes.'
+    if (message.textContent !== hint) message.textContent = hint
+  }
   function show() {
     preset.value = presetOf(graphics) ?? 'custom'
     for (const [key, control] of controls) control.value = String(graphics[key])
-    note.hidden = !onReload.some(key => started[key] !== graphics[key])
+    refreshReload()
   }
   function commit() {
     save(graphics)
@@ -17,6 +26,7 @@ export function graphicsMenu(graphics: Graphics, apply: () => void) {
   }
   for (const key of Object.keys(choices) as (keyof Graphics)[]) {
     const label = document.createElement('label'), control = document.createElement('select')
+    control.id = 'graphics-' + key
     label.textContent = names[key]
     for (const [value, text] of choices[key]) control.add(new Option(text, String(value)))
     control.onchange = () => {
@@ -32,6 +42,9 @@ export function graphicsMenu(graphics: Graphics, apply: () => void) {
     if (chosen) Object.assign(graphics, chosen)
     commit()
   }
-  $('graphicsRestart').onclick = () => location.reload()
+  restart.onclick = () => {
+    if (!inGame() && !note.hidden) location.reload()
+  }
   show()
+  return refreshReload
 }

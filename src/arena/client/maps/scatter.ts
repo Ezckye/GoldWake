@@ -1,10 +1,10 @@
 import * as T from 'three'
-import { Batch } from '../../../client/art/batch.ts'
-import { LEAF } from '../../../client/art/surface.ts'
+import { Batch } from '../batch.ts'
+import { LEAF } from '../surface.ts'
 import { palm } from '../../../client/art/flora.ts'
 import { random } from '../../../shared/world.ts'
 import type { ArenaMap } from '../../map.ts'
-import { load } from '../graphics.ts'
+import { startup } from '../graphics.ts'
 import { clock, physical } from '../pbr.ts'
 import { tau } from './surfaces.ts'
 
@@ -98,7 +98,7 @@ export function sea(scene: T.Scene, size: number, y: number) {
 }
 
 export function harborScenery(scene: T.Scene, map: ArenaMap, hills: Hill[]) {
-  if (!physical || !load().scenery) return
+  if (!physical || !startup.scenery) return
   const r = random(60217)
   const woods = slopes(hills, 95, r)
   const tree = new Batch()
@@ -155,7 +155,7 @@ export function harborScenery(scene: T.Scene, map: ArenaMap, hills: Hill[]) {
 }
 
 export function foundryScenery(scene: T.Scene, map: ArenaMap, lights: Batch) {
-  if (!physical || !load().scenery) return
+  if (!physical || !startup.scenery) return
   const r = random(7741)
   // An endless works: sheds, tanks, stacks and container rows out to the haze.
   const ring = (count: number, near: number, far: number, size: (d: number) => [number, number, number], tints: number[], y = -.2) =>

@@ -1,14 +1,11 @@
 import * as T from 'three'
-import { Batch, canvasTexture, type Tint, type V } from '../../../client/art/batch.ts'
+import { Batch, canvasTexture, type Tint, type V } from '../batch.ts'
 import { architecture, bake, ground, Kind, physical, renderer, sheet, type Mirror } from '../pbr.ts'
 import { Sky, type Weather } from '../sky.ts'
-import { load } from '../graphics.ts'
-import { enrich } from '../../../client/art/surface.ts'
+import { startup } from '../graphics.ts'
+import { enrich } from '../surface.ts'
 import type { ArenaMap, Block } from '../../map.ts'
 
-// Paint at twice the size on the High setting. The painters use fixed units,
-// so lettering and mortar gain real detail instead of being enlarged.
-const paintSize = () => sheet()
 // Raise light mortar and planks a few millimetres so grazing sun picks them out.
 const relief = (map: T.Texture, depth: number, gloss: number) =>
   enrich(new T.MeshLambertMaterial({ map, bumpMap: map, bumpScale: depth }), [0, 0, gloss])
@@ -39,7 +36,7 @@ export class Panels {
     const tiles = create()
     const count = Object.keys(tiles).length
     const cols = this.cols = Math.ceil(Math.sqrt(count)), rows = this.rows = Math.ceil(count / cols)
-    const size = Math.floor(paintSize() / cols)
+    const size = Math.floor(sheet() / cols)
     this.kinds = Object.keys(tiles).map(name => kinds[name] ?? fallback)
     const draw = (set: Record<string, Paint>) => (c: Pen) => {
       Object.entries(set).forEach(([name, paint], i) => {
@@ -176,7 +173,7 @@ function sculpt(w: number, h: number, paint: Paint, repeat: Paint) {
 
 export function floor(scene: T.Scene, map: ArenaMap, paint: Paint, mirror: Mirror, puddles: number) {
   const { width, length } = map
-  const h = paintSize(), w = Math.round(h * width / length)
+  const h = sheet(), w = Math.round(h * width / length)
   const draw = (c: Pen) => {
     c.scale(w / width, h / length)
     c.translate(width / 2, length / 2)
@@ -209,7 +206,7 @@ export function floor(scene: T.Scene, map: ArenaMap, paint: Paint, mirror: Mirro
 
 /** Give the brightest fittings on a map a real light, spaced so they cover it. */
 export function illuminate(scene: T.Scene, spots: V[], color: number, power: number, reach: number) {
-  const chosen: V[] = [], limit = physical ? load().lamps : 0
+  const chosen: V[] = [], limit = physical ? startup.lamps : 0
   const gap = (a: V, b: V) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
   while (chosen.length < Math.min(limit, spots.length)) {
     // Take the spot farthest from every light so far.
@@ -222,12 +219,12 @@ export function illuminate(scene: T.Scene, spots: V[], color: number, power: num
   }
 }
 /** Whether this page draws ray-marched clouds and chimney smoke. */
-export const cloudy = () => physical && !!load().clouds
-export const marching = () => ({ 0: 0, 2048: 40, 4096: 64, 6144: 96 })[load().clouds]
+export const cloudy = () => physical && !!startup.clouds
+export const marching = () => ({ 0: 0, 2048: 40, 4096: 64, 6144: 96 })[startup.clouds]
 export function sky(scene: T.Scene, weather: Weather) {
   const { horizon, middle, zenith } = weather
   if (cloudy()) {
-    const live = new Sky(renderer!, weather, load().clouds, marching())
+    const live = new Sky(renderer!, weather, startup.clouds, marching())
     scene.userData.sky = live
     scene.add(live.mesh)
     return

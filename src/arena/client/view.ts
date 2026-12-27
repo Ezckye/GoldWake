@@ -1,16 +1,16 @@
 import * as T from 'three'
-import { Batch, cached, unlit } from '../../client/art/batch.ts'
+import { Batch, cached, unlit } from './batch.ts'
 import { WEAPONS, canScope, clip, isGun, lerp, type ArenaMode, type Item, type MapId } from '../catalog.ts'
-import { arenaMap, blocked, BREAKWATER, distance, ground, type ArenaMap, type Vec } from '../map.ts'
+import { arenaMap, blocked, distance, ground, type ArenaMap, type Vec } from '../map.ts'
 import { eyes, type Body, type Pose, type Shot } from '../sim.ts'
-import { CLOUD_RADIUS, cloudBetween } from '../utility.ts'
+import { cloudBetween } from '../utility.ts'
 import type { Effect, Hazard, Snapshot } from '../protocol.ts'
 import { barrel, firstPerson, illustrations, lightArms, model, sight } from './arms.ts'
-import { load, type Graphics } from './graphics.ts'
+import { antialiasing, startup, type Graphics } from './graphics.ts'
 import { Reflection, REFLECTED } from './mirror.ts'
-import { charge, clock as seconds, physical, prepare, surroundings } from './pbr.ts'
+import { clock as seconds, physical, prepare, surroundings } from './pbr.ts'
 import { flair, type Flair } from './finish-art.ts'
-import { neutral, Post, type Air, type Grade } from '../../client/post.ts'
+import { neutral, Post, type Air, type Grade } from './post.ts'
 import type { ArenaSound } from './audio.ts'
 import type { Controls } from './controls.ts'
 import { Raider } from './raider.ts'
@@ -18,8 +18,9 @@ import { inspectInsets, inspectionPose } from './inspection.ts'
 import { skinById } from '../skins.ts'
 import type { ReplayFrame } from './replay.ts'
 import { Smoke } from './smoke.ts'
+import { noise } from './volume.ts'
 import type { Sky } from './sky.ts'
-import { foundryYard, yard } from './world.ts'
+import { disposeYard, foundryYard, yard } from './world.ts'
 
 const vec = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
 // Breakwater is a clear noon with blue shade. Foundry sets teal shadow against
@@ -33,19 +34,6 @@ export type VisibleMate = { id: number; left: number; top: number }
 const v3 = (p: Vec) => new T.Vector3(p.x, p.y, p.z)
 const decay = (rate: number, dt: number) => 1 - Math.exp(-rate * dt)
 
-// Only for browsers that cannot draw the volumetric smoke.
-function puff() {
-  return cached('fps-cloud', () => {
-    const b = new Batch()
-    b.rock([0, 0, 0], [CLOUD_RADIUS, CLOUD_RADIUS, CLOUD_RADIUS], 0xa0adb1, [0, 0, 0], 2)
-    for (let j = 0; j < 18; j++) {
-      const a = j * 2.4, h = (j % 3 - 1) * 1.3
-      b.rock([Math.cos(a) * 2.1, h, Math.sin(a) * 2.1], [1.84, 1.73, 1.84],
-        [0x9fabad, 0xb2bcba, 0xbac8c7][j % 3], [0, a, 0], 1)
-    }
-    return b.mesh(undefined, false)
-  })
-}
 function spark(color: number) {
   return cached('spark' + color, () => new Batch().gem([0, 0, 0], [1, 1, 1], color).mesh(unlit, false))
 }
@@ -110,12 +98,10 @@ export class View {
   private particles: Particle[] = []
   private targets: T.Group
   private reflection = new Reflection()
-  private smoke?: Smoke
-  /** Flask smoke is drawn as a volume, so standing inside needs no overlay. */
-  get volumetric() { return !!this.smoke }
+  private smoke: Smoke
   private maps = new Map<ArenaMap, { scene: T.Scene; targets: T.Group; air: Air }>()
-  private map = BREAKWATER
-  private charge = this.explosive()
+  private map: ArenaMap
+  private charge: T.Mesh
   private explosive() { return new Batch().box([0, .04, 0], [.45, .18, .3], 0x35474f)
     .box([0, .15, 0], [.24, .04, .17], 0xdda840)
     .box([.13, .16, 0], [.055, .05, .07], 0xf94633).mesh() }
@@ -128,10 +114,9 @@ export class View {
   mates: VisibleMate[] = []
   spectator?: Pose
   scoped = false
-  inSmoke = false
-  graphics: Graphics = load()
+  graphics: Graphics = { ...startup }
   fov = Number(localStorage.getItem('gw:fps:fov')) || 71
-  constructor(canvas: HTMLCanvasElement, sound: ArenaSound) {
+  constructor(canvas: HTMLCanvasElement, sound: ArenaSound, mode: ArenaMode = 'elimination') {
     this.sound = sound
     const renderer = this.renderer = new T.WebGLRenderer({
       canvas, alpha: true, antialias: false, powerPreference: 'high-performance',
@@ -139,12 +124,13 @@ export class View {
     renderer.autoClear = false
     this.post = new Post(renderer)
     prepare(renderer)
-    if (this.post.hdr) this.smoke = new Smoke(renderer)
+    this.smoke = new Smoke(noise(renderer))
     renderer.shadowMap.enabled = !!this.graphics.shadows
     renderer.shadowMap.type = T.PCFShadowMap
     this.charge = this.explosive()
     this.pictures = illustrations(renderer)
-    const world = this.build(BREAKWATER, false)
+    this.map = arenaMap(mode)
+    const world = this.build(this.map)
     this.scene = world.scene
     this.targets = world.targets
     this.post.air = world.air
@@ -165,13 +151,19 @@ export class View {
     const map = arenaMap(mode, id)
     if (this.map === map) return
     this.clear()
-    this.charge.removeFromParent()
-    this.sky?.rest()
+    this.blast.removeFromParent()
+    const shadow = this.post.air!.sun.shadow
+    shadow.dispose()
+    shadow.map = null
+    // Keep small maps ready for quick switching. Large atlases can use
+    // nearly a GiB per map, so release them before building the next one.
+    if (startup.textures > 2048) {
+      this.maps.delete(this.map)
+      this.sky?.dispose()
+      disposeYard(this.scene)
+    } else this.sky?.rest()
     this.map = map
-    let world = this.maps.get(map)
-    if (!world) {
-      world = this.build(map, mode === 'defusal')
-    }
+    const world = this.maps.get(map) ?? this.build(map)
     this.scene = world.scene
     this.scene.add(this.blast)
     this.targets = world.targets
@@ -181,9 +173,9 @@ export class View {
     this.renderer.shadowMap.needsUpdate = true
   }
   private get sky() { return this.scene.userData.sky as Sky | undefined }
-  private build(map: ArenaMap, defusal: boolean) {
-    const scene = new T.Scene(), breakwater = map === BREAKWATER
-    const targets = (breakwater ? yard : foundryYard)(scene, this.reflection.shared, defusal)
+  private build(map: ArenaMap) {
+    const scene = new T.Scene(), breakwater = map.id === 'breakwater'
+    const targets = (breakwater ? yard : foundryYard)(scene, this.reflection.shared, map.sites.length > 0)
     const sun = scene.children.find(o => o instanceof T.DirectionalLight) as T.DirectionalLight
     for (const o of scene.children) if (o !== targets) o.traverse(child => child.layers.enable(REFLECTED))
     // The paving cannot appear in its own reflection.
@@ -210,7 +202,8 @@ export class View {
     this.safeArea = undefined
     const w = innerWidth, h = innerHeight, r = this.renderer
     const { scale, shadows, reflections, smoothing, occlusion, bloom, fog } = this.graphics
-    r.setPixelRatio(Math.max(.4, Math.min((devicePixelRatio || 1) * scale, r.capabilities.maxTextureSize / Math.max(w, h))))
+    const baseline = Math.min(devicePixelRatio || 1, 1.6, Math.sqrt(2_300_000 / (w * h)))
+    r.setPixelRatio(Math.min(Math.max(.4, baseline * scale), r.capabilities.maxTextureSize / Math.max(w, h)))
     r.setSize(w, h, false)
     this.armCamera.aspect = this.camera.aspect = w / h
     this.armCamera.updateProjectionMatrix()
@@ -219,18 +212,19 @@ export class View {
     this.sharpen()
     r.shadowMap.needsUpdate = true
     this.dress()
-    this.post.resize(1, { samples: smoothing & 2 ? 4 : 0, fxaa: !!(smoothing & 1), occlusion, bloom, fog: shadows ? fog : 0 })
+    const aa = antialiasing(smoothing)
+    this.post.resize({ ...aa, occlusion, bloom, fog: shadows ? fog : 0 })
     const size = r.getDrawingBufferSize(new T.Vector2())
-    this.reflection.resize(size.x, size.y, physical ? reflections : 0)
+    this.reflection.resize(size.x, size.y, physical ? reflections : 0, aa.samples)
   }
   // The architecture casts its shadows once, so a large map costs only memory.
   private sharpen() {
-    const size = Math.min(this.graphics.shadows || 2048, this.renderer.capabilities.maxTextureSize)
-    for (const o of this.scene.children) if (o instanceof T.DirectionalLight && o.castShadow && o.shadow.mapSize.x !== size) {
-      o.shadow.mapSize.set(size, size)
-      o.shadow.map?.dispose()
-      o.shadow.map = null
-    }
+    const size = Math.min(this.graphics.shadows, this.renderer.capabilities.maxTextureSize)
+    const shadow = this.post.air!.sun.shadow
+    if (size && shadow.mapSize.x === size) return
+    if (size) shadow.mapSize.set(size, size)
+    shadow.dispose()
+    shadow.map = null
   }
   lobby(now: number) {
     seconds.value = now / 1000 % 3600
@@ -255,7 +249,7 @@ export class View {
     for (const o of this.objects.values()) this.scene.remove(o.obj)
     this.fighters.clear()
     this.objects.clear()
-    this.smoke?.clear()
+    this.smoke.clear()
     this.targets.visible = false
     this.charge.removeFromParent()
     this.beepAt = 0
@@ -266,19 +260,20 @@ export class View {
     this.kick = 0
     this.watching = 0
     this.old = undefined
-    this.scoped = this.inSmoke = false
+    this.scoped = false
     this.lastCamera = undefined
     this.flashAt = -1000
     this.blastUntil = 0
-    for (const part of this.particles) {
-      this.scene.remove(part.obj)
-      part.fade?.dispose()
-    }
-    this.particles = []
+    for (const part of this.particles) this.removeParticle(part)
+    this.particles.length = 0
+  }
+  private removeParticle(part: Particle) {
+    part.obj.removeFromParent()
+    part.fade?.dispose()
   }
   cycle() { this.watching++ }
   private effect(obj: T.Object3D, pos: Vec, scale: number, duration: number, move?: Vec) {
-    if (this.particles.length > 260) this.scene.remove(this.particles.shift()!.obj)
+    if (this.particles.length >= 260) this.removeParticle(this.particles.shift()!)
     obj.position.copy(pos)
     obj.scale.setScalar(scale)
     this.scene.add(obj)
@@ -395,8 +390,7 @@ export class View {
     for (let j = this.particles.length - 1; j >= 0; j--) {
       const p = this.particles[j], t = (now - p.from) / p.duration
       if (t >= 1) {
-        this.scene.remove(p.obj)
-        p.fade?.dispose()
+        this.removeParticle(p)
         this.particles.splice(j, 1)
         continue
       }
@@ -415,15 +409,15 @@ export class View {
       this.objects.delete(id)
     }
     for (const h of hazards) {
-      if (this.smoke && h.kind === 'cloud') continue
+      if (h.kind === 'cloud') continue
       if (!this.objects.has(h.id)) {
-        const obj = h.kind === 'cloud' ? puff() : model(h.kind)
+        const obj = model(h.kind)
         this.objects.set(h.id, { obj, kind: h.kind })
         this.scene.add(obj)
       }
       const obj = this.objects.get(h.id)!.obj
       obj.position.copy(h)
-      obj.rotation.y = now * (h.kind === 'cloud' ? .00013 : .0075)
+      obj.rotation.y = now * .0075
     }
   }
   private renderGun(p: Pose, local: Body | undefined, now: number, dt: number, speed: number, inspection: number) {
@@ -441,7 +435,7 @@ export class View {
       this.wake.material.color.set(this.style?.edge ?? 0xffffff).multiplyScalar(2.4)
       this.armScene.add(this.arm.root)
     }
-    const { root, support, sleeves } = this.arm!
+    const { root, support, sleeves, charge } = this.arm!
     const g = WEAPONS[p.gun], gun = isGun(p.gun)
     const aim = canScope(p.gun) ? clip((this.zoom - 1) / (g.zoom - 1), 0, 1) : 0
     const hip = 1 - aim
@@ -531,7 +525,6 @@ export class View {
       this.event(e, p.id)
     }
     this.scoped = this.zoom > 1.6
-    this.inSmoke = cloudBetween(pos, pos, f.hazards)
     if (this.foot > 1.52) {
       this.foot = 0
       if (Math.abs(ground(p.x, p.z, p.y, .32, this.map) - p.y) < .02) this.sound.foot(undefined, p.duck > .5)
@@ -550,18 +543,18 @@ export class View {
         this.scene.add(player.root)
       }
       const foot = player.update(q, now)
-      player.cast(!!this.graphics.characters)
       if (q.id === p.id || !q.alive) { player.root.visible = false; continue }
       if (foot && distance(pos, q) < 26) this.sound.foot(q, q.duck > .5)
-      if (q.side === p.side) {
-        const head = eyes(q)
-        if (!blocked(pos, head, this.map) && !cloudBetween(pos, head, f.hazards)) {
-          const pt = v3(head)
-          pt.y += .41
-          pt.project(c)
-          if (pt.z < 1 && pt.z > 0 && Math.abs(pt.x) < 1)
-            this.mates.push({ id: q.id, left: (1 + pt.x) * 50, top: (1 - pt.y) * 50 })
-        }
+      const teammate = q.side === p.side, head = eyes(q)
+      const visible = (teammate || !!this.graphics.characters) &&
+        !blocked(pos, head, this.map) && !cloudBetween(pos, head, f.hazards)
+      player.contactShadow = !!this.graphics.characters && visible
+      if (teammate && visible) {
+        const pt = v3(head)
+        pt.y += .41
+        pt.project(c)
+        if (pt.z < 1 && pt.z > 0 && Math.abs(pt.x) < 1)
+          this.mates.push({ id: q.id, left: (1 + pt.x) * 50, top: (1 - pt.y) * 50 })
       }
     }
     const bomb = f.bomb
@@ -577,14 +570,13 @@ export class View {
       this.beepAt = 0
     }
     this.animateFx(now, dt, f.hazards)
-    this.smoke?.update(now, f.at, f.hazards)
+    this.smoke.update(now, f.at, f.hazards)
     const glow = clip((this.blastUntil - now) / this.blastTime, 0, 1) ** 2
     this.blast.intensity = this.blastPower * glow
-    if (this.graphics.characters && this.graphics.shadows && this.fighters.size) this.renderer.shadowMap.needsUpdate = true
     this.sky?.tick()
     this.reflection.render(this.renderer, this.scene, c)
     this.post.world(this.scene, c)
-    if (this.smoke?.aim(now, c.position, this.post.air, this.graphics.smoke, this.blast)) this.post.overlay(this.smoke.quad, c)
+    this.smoke.render(now, c, this.post, this.graphics.smoke, this.blast)
     const inspection = p === local ? input.inspection.progress(local, now) : 0
     if (p.alive && !this.scoped) this.renderGun(p, replay ? undefined : local, now, dt, step / Math.max(.001, dt), inspection)
     this.post.finish()

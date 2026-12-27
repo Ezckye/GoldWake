@@ -1,9 +1,9 @@
 import * as T from 'three'
-import { Batch, unlit, type V } from '../../../client/art/batch.ts'
+import { Batch, unlit, type V } from '../batch.ts'
 import { crateFittings, downpipe, harborWall, ivy, roofTiles } from './dressing.ts'
 import { harborScenery, sea, type Hill } from './scatter.ts'
 import { Kind, physical, type Mirror } from '../pbr.ts'
-import { CLOTH } from '../../../client/art/surface.ts'
+import { CLOTH } from '../surface.ts'
 import { palm, sprig } from '../../../client/art/flora.ts'
 import { random } from '../../../shared/world.ts'
 import { BREAKWATER, type Block } from '../../map.ts'
@@ -340,6 +340,7 @@ const fair: Weather = {
   cover: .56, base: 1150, top: 2900, veil: .4, disc: new T.Color(1, .93, .72), glow: .7,
 }
 export function harbor(scene: T.Scene, defusal: boolean, mirror: Mirror) {
+  lanterns.length = 0
   scene.fog = new T.FogExp2(0xb7e6ed, .0082)
   scene.background = new T.Color(0x8fe4ec)
   daylight(scene, [-22, 31, 17], 34, 0xffe9c4, 0xfffcf4, 0xb6c9e8)
